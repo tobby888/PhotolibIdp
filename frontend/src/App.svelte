@@ -1,10 +1,12 @@
 <script>
   import { onMount } from 'svelte'
   import Applications from './Applications.svelte'
+  import PasswordInput from './PasswordInput.svelte'
   import RegistrationCodes from './RegistrationCodes.svelte'
   import RegistrationReview from './RegistrationReview.svelte'
   import Users from './Users.svelte'
   import { api } from './api.js'
+  import { hashAfterLogout, parseHash } from './routing.js'
 
   const adminSections = [
     { id: 'users', label: '账号管理' },
@@ -18,13 +20,11 @@
     { id: 'settings', label: '个人安全' },
   ]
 
-  function parseHash() {
-    const raw = location.hash.startsWith('#') ? location.hash.slice(1) : location.hash
-    const [routePart, queryPart = ''] = raw.split('?')
-    return { route: routePart || 'users', query: queryPart || location.search.slice(1) }
+  function readLocationRoute() {
+    return parseHash(location.hash, location.search)
   }
 
-  let parsed = $state(parseHash())
+  let parsed = $state(readLocationRoute())
   let user = $state(null)
   let accessibleApps = $state([])
   let slogan = $state('统一身份认证与访问准入中心')
@@ -53,6 +53,7 @@
   }
 
   async function loadSession() {
+    parsed = readLocationRoute()
     loading = true
     error = ''
     try {
@@ -81,7 +82,8 @@
     try {
       oauthContext = await api('/api/v1/oauth/authorize?' + parsed.query)
     } catch (err) {
-      error = err.message
+      if (err.status === 401) expire()
+      else error = err.message
     } finally {
       oauthLoading = false
     }
@@ -90,7 +92,7 @@
   onMount(() => { void loadSession() })
 
   function onHashChange() {
-    parsed = parseHash()
+    parsed = readLocationRoute()
     error = ''
     feedback = ''
     if (user && !user.mustChangePassword && parsed.route === 'authorize') {
@@ -186,7 +188,8 @@
       })
       location.replace(res.callbackUrl)
     } catch (err) {
-      error = err.message
+      if (err.status === 401) expire()
+      else error = err.message
       busy = false
     }
   }
@@ -240,16 +243,36 @@
 
   function expire() {
     user = null
+    accessibleApps = []
+    oauthContext = null
+    oauthLoading = false
     error = '会话已过期，请重新登录。'
   }
 
-  async function logout() {
+  async function logout({ preserveAuthorize = false } = {}) {
+    if (busy) return
+    busy = true
+    error = ''
+    feedback = ''
     try {
       await api('/api/v1/auth/logout', { method: 'POST' })
+    } catch {
+      // ignore logout network/session errors and clear local session state
     } finally {
       user = null
-      location.hash = '#login'
+      accessibleApps = []
+      oauthContext = null
+      oauthLoading = false
+      busy = false
+      const nextHash = hashAfterLogout(parsed, { preserveAuthorize })
+      if (nextHash) {
+        location.hash = nextHash
+      }
     }
+  }
+
+  function switchAccount() {
+    return logout({ preserveAuthorize: true })
   }
 </script>
 
@@ -285,8 +308,8 @@
           </label>
           <label>真实姓名 <input name="displayName" required maxlength="50" placeholder="请如实填写真实姓名，用于管理员审核" autocomplete="name" /></label>
           <label>邮箱 <input name="email" type="email" required maxlength="255" placeholder="name@example.com" autocomplete="email" /></label>
-          <label>密码 <input name="password" type="password" required minlength="10" maxlength="72" placeholder="至少 10 位，同时包含字母和数字" autocomplete="new-password" /></label>
-          <label>确认密码 <input name="confirmPassword" type="password" required minlength="10" maxlength="72" placeholder="再次输入密码" autocomplete="new-password" /></label>
+          <PasswordInput label="密码" name="password" required minlength="10" maxlength="72" placeholder="至少 10 位，同时包含字母和数字" autocomplete="new-password" />
+          <PasswordInput label="确认密码" name="confirmPassword" required minlength="10" maxlength="72" placeholder="再次输入密码" autocomplete="new-password" />
           <div class="login-actions">
             <button type="submit" class="button primary" disabled={busy}>提交注册申请</button>
             <a class="button" href="#login">已有账号，返回登录</a>
@@ -300,11 +323,11 @@
     <section class="login-card">
       <div class="brand"><span>PhotolibIdp</span><small>{slogan}</small></div>
       <h1>登录统一身份认证中心</h1>
-      <p>使用你的账号或邮箱登录。</p>
+      <p>{parsed.route === 'authorize' ? '使用你的账号或邮箱登录，登录后将继续完成应用单点登录。' : '使用你的账号或邮箱登录。'}</p>
       {#if error}<p class="notice danger" role="alert">{error}</p>{/if}
       <form class="form-stack" onsubmit={signIn}>
         <label>账号或邮箱 <input name="username" required autocomplete="username" placeholder="请输入登录账号或邮箱" /></label>
-        <label>密码 <input name="password" type="password" required autocomplete="current-password" placeholder="请输入密码" /></label>
+        <PasswordInput label="密码" name="password" required autocomplete="current-password" placeholder="请输入密码" />
         <div class="login-actions">
           <button type="submit" class="button primary" disabled={busy}>登录</button>
           <a class="button" href="#register">有注册码？申请注册账号</a>
@@ -320,12 +343,12 @@
       <p>为了账号安全，请先将管理员发放的一次性初始密码修改为你自己的密码。</p>
       {#if error}<p class="notice danger" role="alert">{error}</p>{/if}
       <form class="form-stack" onsubmit={submitInitialPassword}>
-        <label>初始密码 <input name="initialPassword" type="password" required autocomplete="current-password" /></label>
-        <label>新密码 <input name="newPassword" type="password" required minlength="10" maxlength="72" placeholder="至少 10 位，包含字母和数字" autocomplete="new-password" /></label>
-        <label>确认新密码 <input name="confirmPassword" type="password" required minlength="10" maxlength="72" autocomplete="new-password" /></label>
+        <PasswordInput label="初始密码" name="initialPassword" required autocomplete="current-password" />
+        <PasswordInput label="新密码" name="newPassword" required minlength="10" maxlength="72" placeholder="至少 10 位，包含字母和数字" autocomplete="new-password" />
+        <PasswordInput label="确认新密码" name="confirmPassword" required minlength="10" maxlength="72" autocomplete="new-password" />
         <div class="login-actions">
           <button type="submit" class="button primary" disabled={busy}>保存新密码并继续</button>
-          <button type="button" class="button" onclick={logout}>退出登录</button>
+          <button type="button" class="button" disabled={busy} onclick={switchAccount}>退出登录</button>
         </div>
       </form>
     </section>
@@ -350,13 +373,13 @@
           </p>
           <div class="login-actions">
             <a class="button" href="#apps">返回认证中心</a>
-            <button type="button" class="button" onclick={logout}>切换账号</button>
+            <button type="button" class="button" disabled={busy} onclick={switchAccount}>切换账号</button>
           </div>
         {:else}
           <p>即将使用你的统一认证账号登录 <strong>{oauthContext.app.name}</strong>。</p>
           <div class="login-actions">
             <button class="button primary" disabled={busy} onclick={approveOAuth}>授权并登录 {oauthContext.app.name}</button>
-            <button type="button" class="button" onclick={logout}>切换账号</button>
+            <button type="button" class="button" disabled={busy} onclick={switchAccount}>切换账号</button>
           </div>
         {/if}
       {/if}
@@ -380,7 +403,7 @@
         <span><strong>PhotolibIdp</strong> <span class="muted">/ {slogan}</span></span>
         <div class="account">
           <span>{user.displayName} (<code>@{user.username}</code>)</span>
-          <button class="button compact" onclick={logout}>退出</button>
+          <button class="button compact" disabled={busy} onclick={() => logout()}>退出</button>
         </div>
       </header>
       <section class="content" aria-labelledby="section-title">
@@ -452,9 +475,9 @@
             </div>
             <div class="row">
               <form class="form-stack" style="width:min(100%, 420px)" onsubmit={changePassword}>
-                <label>当前密码 <input name="oldPassword" type="password" required autocomplete="current-password" /></label>
-                <label>新密码 <input name="newPassword" type="password" required minlength="10" maxlength="72" autocomplete="new-password" /></label>
-                <label>确认新密码 <input name="confirmPassword" type="password" required minlength="10" maxlength="72" autocomplete="new-password" /></label>
+                <PasswordInput label="当前密码" name="oldPassword" required autocomplete="current-password" />
+                <PasswordInput label="新密码" name="newPassword" required minlength="10" maxlength="72" autocomplete="new-password" />
+                <PasswordInput label="确认新密码" name="confirmPassword" required minlength="10" maxlength="72" autocomplete="new-password" />
                 <div><button type="submit" class="button primary" disabled={busy}>更新密码</button></div>
               </form>
             </div>

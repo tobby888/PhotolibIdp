@@ -44,9 +44,23 @@ pre { white-space: pre-wrap; overflow-wrap: anywhere; background: #f6f7fa; paddi
 .login-card > p { margin: 0 0 18px; color: var(--muted); }
 .form-stack { display: grid; gap: 13px; margin-top: 14px; }
 .form-stack label { display: grid; gap: 5px; font-size: .9rem; font-weight: 600; }
+.form-stack .field { display: grid; gap: 5px; }
+.form-stack .field > label { display: block; font-size: .9rem; font-weight: 600; }
 .form-stack input, .form-stack textarea, .form-stack select, .toolbar-input {
   width: 100%; padding: 8px 11px; border: 1px solid #cbd1de; border-radius: 8px; font: inherit; font-weight: 400; background: white;
 }
+.password-field { position: relative; display: flex; align-items: center; }
+.password-field input { padding-right: 40px; }
+.password-field input::-ms-reveal,
+.password-field input::-ms-clear { display: none; }
+.password-toggle {
+  position: absolute; right: 6px; top: 50%; transform: translateY(-50%);
+  display: inline-flex; align-items: center; justify-content: center;
+  width: 30px; height: 30px; padding: 0; border: 0; border-radius: 6px;
+  background: transparent; color: var(--muted);
+}
+.password-toggle:hover { color: var(--ink); background: #eef2f7; }
+.password-toggle:focus-visible { outline: 2px solid #3182ce; outline-offset: 1px; }
 .toolbar-input { width: auto; min-width: 220px; }
 .form-hint { font-size: .78rem; color: var(--muted); font-weight: 400; }
 .checkbox-inline { display: flex !important; align-items: center; gap: 8px; font-weight: 500 !important; }
