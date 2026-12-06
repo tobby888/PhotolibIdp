@@ -42,6 +42,7 @@ type userAccount struct {
 	Email              string    `json:"email,omitempty"`
 	Phone              string    `json:"phone,omitempty"`
 	WecomUserid        string    `json:"wecomUserid,omitempty"`
+	StudentID          string    `json:"studentId,omitempty"`
 	Admin              bool      `json:"admin"`
 	Enabled            bool      `json:"enabled"`
 	MustChangePassword bool      `json:"mustChangePassword"`
@@ -59,6 +60,7 @@ type userView struct {
 	Email              string    `json:"email,omitempty"`
 	Phone              string    `json:"phone,omitempty"`
 	WecomUserid        string    `json:"wecomUserid,omitempty"`
+	StudentID          string    `json:"studentId,omitempty"`
 	Admin              bool      `json:"admin"`
 	Enabled            bool      `json:"enabled"`
 	MustChangePassword bool      `json:"mustChangePassword"`
@@ -77,6 +79,7 @@ func (u userAccount) view() userView {
 		Email:              u.Email,
 		Phone:              u.Phone,
 		WecomUserid:        u.WecomUserid,
+		StudentID:          u.StudentID,
 		Admin:              u.Admin,
 		Enabled:            u.Enabled,
 		MustChangePassword: u.MustChangePassword,
@@ -87,20 +90,26 @@ func (u userAccount) view() userView {
 }
 
 type registeredApp struct {
-	ID             int64     `json:"id"`
-	Name           string    `json:"name"`
-	Description    string    `json:"description,omitempty"`
-	ClientID       string    `json:"clientId"`
-	SecretHash     string    `json:"secretHash"`
-	RedirectURIs   []string  `json:"redirectUris"`
-	HomepageURL    string    `json:"homepageUrl,omitempty"`
-	WebhookURL     string    `json:"webhookUrl,omitempty"`
-	AccessPolicy   string    `json:"accessPolicy"` // "ALL_AUTHENTICATED" or "RESTRICTED"
-	AllowedUserIDs []int64   `json:"allowedUserIds"`
-	Enabled        bool      `json:"enabled"`
-	Version        int       `json:"version"`
-	CreatedAt      time.Time `json:"createdAt"`
-	UpdatedAt      time.Time `json:"updatedAt"`
+	ID             int64    `json:"id"`
+	Name           string   `json:"name"`
+	Description    string   `json:"description,omitempty"`
+	ClientID       string   `json:"clientId"`
+	SecretHash     string   `json:"secretHash"`
+	RedirectURIs   []string `json:"redirectUris"`
+	HomepageURL    string   `json:"homepageUrl,omitempty"`
+	WebhookURL     string   `json:"webhookUrl,omitempty"`
+	AccessPolicy   string   `json:"accessPolicy"` // "ALL_AUTHENTICATED" or "RESTRICTED"
+	AllowedUserIDs []int64  `json:"allowedUserIds"`
+	// Claims lists the optional profile claims released to this application (see claims.go).
+	// nil only in state files older than schema version 2, which the migration fills in.
+	Claims []string `json:"claims"`
+	// StudentIDFill lets this application record the student ID of an account that has none
+	// yet, on that account's behalf (PUT /api/v1/oauth/users/{id}/student-id).
+	StudentIDFill bool      `json:"studentIdFill,omitempty"`
+	Enabled       bool      `json:"enabled"`
+	Version       int       `json:"version"`
+	CreatedAt     time.Time `json:"createdAt"`
+	UpdatedAt     time.Time `json:"updatedAt"`
 }
 
 type appView struct {
@@ -113,6 +122,8 @@ type appView struct {
 	WebhookURL     string    `json:"webhookUrl,omitempty"`
 	AccessPolicy   string    `json:"accessPolicy"`
 	AllowedUserIDs []string  `json:"allowedUserIds"`
+	Claims         []string  `json:"claims"`
+	StudentIDFill  bool      `json:"studentIdFill"`
 	Enabled        bool      `json:"enabled"`
 	Version        int       `json:"version"`
 	CreatedAt      time.Time `json:"createdAt"`
@@ -134,6 +145,8 @@ func (a registeredApp) view() appView {
 		WebhookURL:     a.WebhookURL,
 		AccessPolicy:   a.AccessPolicy,
 		AllowedUserIDs: allowed,
+		Claims:         slices.Clone(a.Claims),
+		StudentIDFill:  a.StudentIDFill,
 		Enabled:        a.Enabled,
 		Version:        a.Version,
 		CreatedAt:      a.CreatedAt,
@@ -142,19 +155,19 @@ func (a registeredApp) view() appView {
 }
 
 type registrationCode struct {
-	ID             int64     `json:"id"`
-	Code           string    `json:"code"`
-	Name           string    `json:"name"`
-	AllowedAppIDs  []int64   `json:"allowedAppIds,omitempty"`
-	MaxUses        int       `json:"maxUses"`
-	UsedCount      int       `json:"usedCount"`
-	ValidFrom      time.Time `json:"validFrom"`
-	ValidUntil     time.Time `json:"validUntil"`
-	Enabled        bool      `json:"enabled"`
-	Version        int       `json:"version"`
-	CreatedBy      int64     `json:"createdBy"`
-	CreatedAt      time.Time `json:"createdAt"`
-	UpdatedAt      time.Time `json:"updatedAt"`
+	ID            int64     `json:"id"`
+	Code          string    `json:"code"`
+	Name          string    `json:"name"`
+	AllowedAppIDs []int64   `json:"allowedAppIds,omitempty"`
+	MaxUses       int       `json:"maxUses"`
+	UsedCount     int       `json:"usedCount"`
+	ValidFrom     time.Time `json:"validFrom"`
+	ValidUntil    time.Time `json:"validUntil"`
+	Enabled       bool      `json:"enabled"`
+	Version       int       `json:"version"`
+	CreatedBy     int64     `json:"createdBy"`
+	CreatedAt     time.Time `json:"createdAt"`
+	UpdatedAt     time.Time `json:"updatedAt"`
 }
 
 type registrationApplication struct {
@@ -176,15 +189,16 @@ type registrationApplication struct {
 }
 
 type persistentState struct {
-	NextUserID        int64                              `json:"nextUserId"`
-	NextAppID         int64                              `json:"nextAppId"`
-	NextCodeID        int64                              `json:"nextCodeId"`
-	NextApplicationID int64                              `json:"nextApplicationId"`
-	Settings          siteSettings                       `json:"settings"`
-	Users             map[int64]userAccount              `json:"users"`
-	Apps              map[int64]registeredApp            `json:"apps"`
-	Codes             map[int64]registrationCode         `json:"codes"`
-	Applications      map[int64]registrationApplication  `json:"applications"`
+	SchemaVersion     int                               `json:"schemaVersion"`
+	NextUserID        int64                             `json:"nextUserId"`
+	NextAppID         int64                             `json:"nextAppId"`
+	NextCodeID        int64                             `json:"nextCodeId"`
+	NextApplicationID int64                             `json:"nextApplicationId"`
+	Settings          siteSettings                      `json:"settings"`
+	Users             map[int64]userAccount             `json:"users"`
+	Apps              map[int64]registeredApp           `json:"apps"`
+	Codes             map[int64]registrationCode        `json:"codes"`
+	Applications      map[int64]registrationApplication `json:"applications"`
 }
 
 type webSession struct {
@@ -210,15 +224,15 @@ type issuedToken struct {
 }
 
 type idpStore struct {
-	mu           sync.Mutex
-	path         string
-	origin       string
-	state        persistentState
-	sessions     map[string]webSession
-	grants       map[string]authGrant
-	accessTokens map[string]issuedToken
+	mu            sync.Mutex
+	path          string
+	origin        string
+	state         persistentState
+	sessions      map[string]webSession
+	grants        map[string]authGrant
+	accessTokens  map[string]issuedToken
 	refreshTokens map[string]issuedToken
-	now          func() time.Time
+	now           func() time.Time
 }
 
 func openStore(cfg config) (*idpStore, error) {
@@ -237,6 +251,7 @@ func openStore(cfg config) (*idpStore, error) {
 	data, err := os.ReadFile(store.path)
 	if errors.Is(err, os.ErrNotExist) {
 		store.state = persistentState{
+			SchemaVersion:     currentSchemaVersion,
 			NextUserID:        1,
 			NextAppID:         1,
 			NextCodeID:        1,
@@ -267,6 +282,15 @@ func openStore(cfg config) (*idpStore, error) {
 		}
 		if strings.TrimSpace(store.state.Settings.Slogan) == "" {
 			store.state.Settings.Slogan = defaultSlogan
+		}
+		migrated, err := migrateState(&store.state)
+		if err != nil {
+			return nil, err
+		}
+		if migrated {
+			if err := store.persistLocked(); err != nil {
+				return nil, fmt.Errorf("persist migrated PhotolibIdp state: %w", err)
+			}
 		}
 	}
 	if err := store.bootstrapAdmin(cfg); err != nil {
