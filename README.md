@@ -90,6 +90,17 @@ server {
         proxy_pass http://127.0.0.1:8090;
     }
 
+    # 「学号导入」上传 Excel 名单（服务端上限 10 MB），单独放宽请求体大小
+    location = /api/v1/student-id-imports/parse {
+        client_max_body_size 11m;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_read_timeout 60s;
+        proxy_pass http://127.0.0.1:8090;
+    }
+
     location / {
         proxy_http_version 1.1;
         proxy_set_header Host $host;
@@ -112,6 +123,7 @@ server {
      - Client ID：`photolib`（或自动生成）
      - 回调 URL：`https://photolib.example.com/auth/callback`
      - 访问准入策略：选择「允许全部已启用的认证中心账号登录」（`ALL_AUTHENTICATED`）或按名单授权。
+     - 下发的用户信息：勾选「学号」，并勾选「允许该应用为尚未登记学号的用户补录学号」（PhotoLib 的开放项目上传页需要读取学号，成员未登记时由其本人在 PhotoLib 填写后回写到认证中心）。
      - 复制生成的 `Client ID` 和 `Client Secret` 填入 PhotoLib 的 `.env`：
        ```properties
        IDP_PUBLIC_URL=https://auth.example.com
@@ -123,6 +135,7 @@ server {
      - Client ID：`deplyt`
      - 回调 URL：`https://deploy.example.com/auth/callback`
      - 访问准入策略：选择「仅允许管理员和下方勾选的账号登录」（`RESTRICTED`），勾选允许进入部署平台的成员。
+     - 下发的用户信息：保持默认（邮箱、手机号、企业微信），**不要**勾选学号。
      - 复制生成的 `Client ID` 和 `Client Secret` 填入 Deplyt 的 `.env`：
        ```dotenv
        IDP_PUBLIC_URL=https://auth.example.com
@@ -132,3 +145,36 @@ server {
 2. **注册码与注册审核**：
    - 管理员在 PhotolibIdp 的 **「注册码」** 页新建注册码（可勾选审核通过后自动授予访问权的应用），把注册码与 PhotolibIdp 注册页链接（`https://auth.example.com/#register`）发给新成员。
    - 新成员提交申请后，管理员在 **「注册审核」** 页一键通过即可建号并授予应用访问权。
+
+---
+
+## 学号与按应用下发的用户信息
+
+### 学号字段
+
+- 每个账号可登记一个**学号**（可空、全局唯一，不区分大小写）。录入时会做全角转半角、去除空白并转为大写，规则与 PhotoLib 一致：2–64 位字母、数字、`_` 或 `-`。
+- 管理员可在 **「账号管理」** 中查看、搜索、新建时填写或编辑学号；留空即清除。
+
+### 按应用配置下发的用户信息（claims）
+
+每个应用可单独勾选要下发的可选信息：`email`、`phone`、`wecomUserid`、`studentId`。账号 ID、用户名、显示姓名、管理员与启用标记始终下发。该配置作用于令牌兑换、刷新、`userinfo`、用户同步 `GET /api/v1/oauth/users` 以及单个用户查询 `GET /api/v1/oauth/users/{id}`。
+
+- 新注册的应用默认下发邮箱、手机号、企业微信（即此前所有应用收到的内容），**学号需显式勾选**。
+- 已勾选学号的应用即使账号未登记学号也会收到 `"studentId": ""`，便于区分「未登记」与「未授权」。
+- 勾选「允许该应用为尚未登记学号的用户补录学号」后，应用可调用 `PUT /api/v1/oauth/users/{id}/student-id`（客户端凭证鉴权，请求体 `{"studentId": "..."}`）为**尚未登记学号**的账号写入学号；已登记的学号只能由认证中心管理员修改（重复提交同一学号视为成功，提交不同学号返回 409），学号被其他账号占用同样返回 409。
+
+### Excel 批量导入学号
+
+管理员在 **「学号导入」** 页上传 `.xlsx` 或 `.xls` 名单（不超过 10 MB、5000 行）：
+
+1. 以第一行非空内容为表头，系统按常见表头（如「姓名」「学号」）建议姓名列与学号列，管理员可在下拉框中改选；多工作表时可切换工作表。数字格式的学号（如 `2023001.0`、`2.023001E6`）会还原为原始数字。
+2. 按账号「显示姓名」匹配（忽略空格与间隔号），预览表标出 **待导入 / 无需变更 / 未匹配 / 同名待选 / 重复 / 学号冲突 / 无效**。管理员可直接修改学号、为未匹配或同名的行手动选择账号，然后「重新校验」。
+3. 确认后只写入勾选的「待导入」行。提交按最终结果整体校验学号唯一性（允许两个账号互换学号），任何一行不合规则整批不写入。
+
+### 状态文件结构版本
+
+`idp-state.json` 带有 `schemaVersion` 字段。新版本程序启动时会自动把旧文件升级并保存一次（升级前请照常备份状态目录）：
+
+- **1 → 2**：引入学号与按应用下发信息。已注册应用保留原先的下发内容（邮箱、手机号、企业微信），其中 Client ID 为 `photolib` 的应用额外获得学号读取与补录权限；Deplyt 等其他应用的令牌响应保持不变。
+
+若状态文件的版本高于当前程序支持的版本，程序会拒绝启动，以免旧版本覆盖新数据。

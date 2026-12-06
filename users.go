@@ -394,7 +394,8 @@ func (s *idpStore) handleListUsers(w http.ResponseWriter, r *http.Request, _ use
 		if keyword != "" &&
 			!strings.Contains(strings.ToLower(u.Username), keyword) &&
 			!strings.Contains(strings.ToLower(u.DisplayName), keyword) &&
-			!strings.Contains(strings.ToLower(u.Email), keyword) {
+			!strings.Contains(strings.ToLower(u.Email), keyword) &&
+			!strings.Contains(strings.ToLower(u.StudentID), keyword) {
 			continue
 		}
 		items = append(items, u.view())
@@ -413,6 +414,7 @@ func (s *idpStore) handleCreateUser(w http.ResponseWriter, r *http.Request, _ us
 		Email       string `json:"email"`
 		Phone       string `json:"phone"`
 		WecomUserid string `json:"wecomUserid"`
+		StudentID   string `json:"studentId"`
 		Admin       bool   `json:"admin"`
 	}
 	if err := readJSON(w, r, &req); err != nil {
@@ -440,6 +442,11 @@ func (s *idpStore) handleCreateUser(w http.ResponseWriter, r *http.Request, _ us
 		writeError(w, http.StatusBadRequest, "VALIDATION_ERROR", "企业微信 UserID 只能包含字母、数字和 _-@. ，且不超过 64 个字符")
 		return
 	}
+	studentID, err := normalizeStudentID(req.StudentID)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "VALIDATION_ERROR", err.Error())
+		return
+	}
 	initialPassword := generateInitialPassword()
 	hash, err := bcrypt.GenerateFromPassword([]byte(initialPassword), bcrypt.DefaultCost)
 	if err != nil {
@@ -463,6 +470,11 @@ func (s *idpStore) handleCreateUser(w http.ResponseWriter, r *http.Request, _ us
 		writeError(w, http.StatusConflict, "DUPLICATE_RESOURCE", "企业微信 UserID 已被其他用户使用")
 		return
 	}
+	if s.studentIDTakenLocked(studentID, 0) {
+		s.mu.Unlock()
+		writeError(w, http.StatusConflict, "DUPLICATE_RESOURCE", "学号已被其他用户使用")
+		return
+	}
 	now := s.now()
 	id := s.state.NextUserID
 	s.state.NextUserID++
@@ -474,6 +486,7 @@ func (s *idpStore) handleCreateUser(w http.ResponseWriter, r *http.Request, _ us
 		Email:              email,
 		Phone:              phone,
 		WecomUserid:        wecom,
+		StudentID:          studentID,
 		Admin:              req.Admin,
 		Enabled:            true,
 		MustChangePassword: true,
@@ -507,9 +520,12 @@ func (s *idpStore) handleUpdateUser(w http.ResponseWriter, r *http.Request, _ us
 		Email       string `json:"email"`
 		Phone       string `json:"phone"`
 		WecomUserid string `json:"wecomUserid"`
-		Admin       bool   `json:"admin"`
-		Enabled     bool   `json:"enabled"`
-		Version     int    `json:"version"`
+		// StudentID is a pointer so that clients unaware of the field (older admin UIs) leave
+		// the stored value alone instead of silently clearing it.
+		StudentID *string `json:"studentId"`
+		Admin     bool    `json:"admin"`
+		Enabled   bool    `json:"enabled"`
+		Version   int     `json:"version"`
 	}
 	if err := readJSON(w, r, &req); err != nil {
 		writeError(w, http.StatusBadRequest, "VALIDATION_ERROR", "请求内容无法解析")
@@ -529,6 +545,15 @@ func (s *idpStore) handleUpdateUser(w http.ResponseWriter, r *http.Request, _ us
 	if !wecomPattern.MatchString(wecom) {
 		writeError(w, http.StatusBadRequest, "VALIDATION_ERROR", "企业微信 UserID 格式不合法")
 		return
+	}
+	var studentID *string
+	if req.StudentID != nil {
+		normalized, err := normalizeStudentID(*req.StudentID)
+		if err != nil {
+			writeError(w, http.StatusBadRequest, "VALIDATION_ERROR", err.Error())
+			return
+		}
+		studentID = &normalized
 	}
 
 	s.mu.Lock()
@@ -572,11 +597,19 @@ func (s *idpStore) handleUpdateUser(w http.ResponseWriter, r *http.Request, _ us
 		writeError(w, http.StatusConflict, "DUPLICATE_RESOURCE", "企业微信 UserID 已被其他用户使用")
 		return
 	}
+	if studentID != nil && s.studentIDTakenLocked(*studentID, id) {
+		s.mu.Unlock()
+		writeError(w, http.StatusConflict, "DUPLICATE_RESOURCE", "学号已被其他用户使用")
+		return
+	}
 	existing.Username = username
 	existing.DisplayName = displayName
 	existing.Email = email
 	existing.Phone = strings.TrimSpace(req.Phone)
 	existing.WecomUserid = wecom
+	if studentID != nil {
+		existing.StudentID = *studentID
+	}
 	existing.Admin = req.Admin
 	existing.Enabled = req.Enabled
 	existing.Version++
@@ -693,6 +726,7 @@ func (s *idpStore) handleDeleteUser(w http.ResponseWriter, r *http.Request, curr
 	existing.Username = freed
 	existing.Email = ""
 	existing.WecomUserid = ""
+	existing.StudentID = ""
 	existing.Enabled = false
 	existing.Deleted = true
 	existing.Version++

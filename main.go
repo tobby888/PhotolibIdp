@@ -86,6 +86,8 @@ func newServerHandler(store *idpStore) (http.Handler, error) {
 	mux.HandleFunc("POST /api/v1/oauth/token/revoke", store.handleRevokeToken)
 	mux.HandleFunc("GET /api/v1/oauth/userinfo", store.handleUserInfo)
 	mux.HandleFunc("GET /api/v1/oauth/users", store.handleAppUsersSync)
+	mux.HandleFunc("GET /api/v1/oauth/users/{id}", store.handleAppUser)
+	mux.HandleFunc("PUT /api/v1/oauth/users/{id}/student-id", store.handleAppFillStudentID)
 
 	// Browser session authentication endpoints
 	mux.HandleFunc("POST /api/v1/auth/login", store.requireSameOrigin(store.handleLogin))
@@ -118,6 +120,10 @@ func newServerHandler(store *idpStore) (http.Handler, error) {
 	mux.HandleFunc("POST /api/v1/registration-codes", store.requireAuth(true, store.handleCreateCode))
 	mux.HandleFunc("PUT /api/v1/registration-codes/{id}", store.requireAuth(true, store.handleUpdateCode))
 	mux.HandleFunc("DELETE /api/v1/registration-codes/{id}", store.requireAuth(true, store.handleDeleteCode))
+
+	mux.HandleFunc("POST /api/v1/student-id-imports/parse", store.requireAuth(true, store.handleParseStudentIDImport))
+	mux.HandleFunc("POST /api/v1/student-id-imports/preview", store.requireAuth(true, store.handlePreviewStudentIDImport))
+	mux.HandleFunc("POST /api/v1/student-id-imports/commit", store.requireAuth(true, store.handleCommitStudentIDImport))
 
 	mux.HandleFunc("GET /api/v1/registration-applications", store.requireAuth(true, store.handleListApplications))
 	mux.HandleFunc("POST /api/v1/registration-applications/approve", store.requireAuth(true, store.handleApproveApplications))

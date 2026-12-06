@@ -47,6 +47,7 @@
           email: data.email || '',
           phone: data.phone || '',
           wecomUserid: data.wecomUserid || '',
+          studentId: data.studentId || '',
           admin: data.admin === 'on',
         },
       })
@@ -81,6 +82,7 @@
           email: editing.email || '',
           phone: editing.phone || '',
           wecomUserid: editing.wecomUserid || '',
+          studentId: editing.studentId || '',
           admin: Boolean(editing.admin),
           enabled: Boolean(editing.enabled),
           version: editing.version,
@@ -165,7 +167,7 @@
       <p class="muted">在统一认证中心集中创建、启停、重置密码与删除所有成员账号。</p>
     </div>
     <div class="login-actions">
-      <input class="toolbar-input" placeholder="搜索姓名、账号或邮箱" bind:value={keyword} onkeydown={e => e.key === 'Enter' && reload()} />
+      <input class="toolbar-input" placeholder="搜索姓名、账号、邮箱或学号" bind:value={keyword} onkeydown={e => e.key === 'Enter' && reload()} />
       <button class="button" onclick={reload} disabled={loading}>查询</button>
       <button class="button primary" onclick={() => createDialog.showModal()}>创建账号</button>
     </div>
@@ -187,6 +189,7 @@
         </div>
         <div class="metadata">
           <span>ID: <code>{item.id}</code></span>
+          <span>学号: {#if item.studentId}<code>{item.studentId}</code>{:else}未登记{/if}</span>
           {#if item.email}<span>邮箱: {item.email}</span>{/if}
           {#if item.phone}<span>手机: {item.phone}</span>{/if}
           {#if item.wecomUserid}<span>企微: <code>{item.wecomUserid}</code></span>{/if}
@@ -212,6 +215,7 @@
       <label>登录账号 <input name="username" required pattern="[A-Za-z0-9_.-]{3,64}" placeholder="3-64 位字母、数字或 ._-" /></label>
       <label>显示姓名 <input name="displayName" required maxlength="100" placeholder="成员真实姓名" /></label>
       <label>邮箱（可选，可用于邮箱登录） <input name="email" type="email" maxlength="255" placeholder="name@example.com" /></label>
+      <label>学号（可选，也可在「学号导入」中批量登记） <input name="studentId" maxlength="64" pattern="\s*[A-Za-z0-9_\- ]{2,80}\s*" placeholder="例如 20230001" /></label>
       <label>手机号（可选） <input name="phone" maxlength="32" /></label>
       <label>企业微信 UserID（可选） <input name="wecomUserid" maxlength="64" placeholder="例如 ZhangSan" /></label>
       <label class="checkbox-inline"><input type="checkbox" name="admin" /> 授予统一认证中心管理员权限</label>
@@ -231,6 +235,7 @@
         <label>登录账号 <input bind:value={editing.username} required pattern="[A-Za-z0-9_.-]{3,64}" /></label>
         <label>显示姓名 <input bind:value={editing.displayName} required maxlength="100" /></label>
         <label>邮箱 <input bind:value={editing.email} type="email" maxlength="255" /></label>
+        <label>学号（留空表示未登记） <input bind:value={editing.studentId} maxlength="64" placeholder="例如 20230001" /></label>
         <label>手机号 <input bind:value={editing.phone} maxlength="32" /></label>
         <label>企业微信 UserID <input bind:value={editing.wecomUserid} maxlength="64" /></label>
         <label class="checkbox-inline"><input type="checkbox" bind:checked={editing.admin} /> 统一认证中心管理员</label>

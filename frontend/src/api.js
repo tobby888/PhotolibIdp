@@ -26,6 +26,7 @@ export async function api(path, options = {}) {
     const error = new Error(payload?.message || `请求失败（HTTP ${response.status}）`)
     error.status = response.status
     error.code = payload?.code
+    error.details = Array.isArray(payload?.details) ? payload.details : []
     throw error
   }
   return payload && 'data' in payload ? payload.data : payload

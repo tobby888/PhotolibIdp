@@ -30,6 +30,15 @@ func (s *idpStore) canAccessAppLocked(user userAccount, app registeredApp) bool 
 	return slices.Contains(app.AllowedUserIDs, user.ID)
 }
 
+// validateStudentIDFill: an application may only fill in student IDs it is allowed to read;
+// otherwise it could probe for IDs it never receives (a 409 "already recorded" leaks one).
+func validateStudentIDFill(claims []string, fill bool) error {
+	if fill && !slices.Contains(claims, claimStudentID) {
+		return errors.New("允许补录学号的应用必须同时获准读取学号")
+	}
+	return nil
+}
+
 func normalizeRedirectURIs(raw []string) ([]string, error) {
 	if len(raw) == 0 {
 		return nil, errors.New("请至少填写一个回调 URL")
@@ -121,9 +130,25 @@ func (s *idpStore) handleCreateApp(w http.ResponseWriter, r *http.Request, _ use
 		WebhookURL     string   `json:"webhookUrl"`
 		AccessPolicy   string   `json:"accessPolicy"`
 		AllowedUserIDs []string `json:"allowedUserIds"`
+		// Omitted claims mean the historical default (legacyClaims): student IDs are opt-in.
+		Claims        *[]string `json:"claims"`
+		StudentIDFill bool      `json:"studentIdFill"`
 	}
 	if err := readJSON(w, r, &req); err != nil {
 		writeError(w, http.StatusBadRequest, "VALIDATION_ERROR", "请求内容无法解析")
+		return
+	}
+	claims := slices.Clone(legacyClaims)
+	if req.Claims != nil {
+		normalized, err := normalizeClaims(*req.Claims)
+		if err != nil {
+			writeError(w, http.StatusBadRequest, "VALIDATION_ERROR", err.Error())
+			return
+		}
+		claims = normalized
+	}
+	if err := validateStudentIDFill(claims, req.StudentIDFill); err != nil {
+		writeError(w, http.StatusBadRequest, "VALIDATION_ERROR", err.Error())
 		return
 	}
 	name := strings.TrimSpace(req.Name)
@@ -194,6 +219,8 @@ func (s *idpStore) handleCreateApp(w http.ResponseWriter, r *http.Request, _ use
 		WebhookURL:     webhook,
 		AccessPolicy:   policy,
 		AllowedUserIDs: allowedUsers,
+		Claims:         claims,
+		StudentIDFill:  req.StudentIDFill,
 		Enabled:        true,
 		Version:        1,
 		CreatedAt:      now,
@@ -227,10 +254,23 @@ func (s *idpStore) handleUpdateApp(w http.ResponseWriter, r *http.Request, _ use
 		AllowedUserIDs []string `json:"allowedUserIds"`
 		Enabled        bool     `json:"enabled"`
 		Version        int      `json:"version"`
+		// Omitted claims / studentIdFill leave the stored values unchanged, so an older client
+		// saving the access list cannot silently change what the application receives.
+		Claims        *[]string `json:"claims"`
+		StudentIDFill *bool     `json:"studentIdFill"`
 	}
 	if err := readJSON(w, r, &req); err != nil {
 		writeError(w, http.StatusBadRequest, "VALIDATION_ERROR", "请求内容无法解析")
 		return
+	}
+	var claims []string
+	if req.Claims != nil {
+		normalized, err := normalizeClaims(*req.Claims)
+		if err != nil {
+			writeError(w, http.StatusBadRequest, "VALIDATION_ERROR", err.Error())
+			return
+		}
+		claims = normalized
 	}
 	name := strings.TrimSpace(req.Name)
 	if name == "" || len([]rune(name)) > 100 {
@@ -278,6 +318,19 @@ func (s *idpStore) handleUpdateApp(w http.ResponseWriter, r *http.Request, _ use
 		writeError(w, http.StatusBadRequest, "VALIDATION_ERROR", err.Error())
 		return
 	}
+	if claims == nil {
+		claims = app.Claims
+	}
+	studentIDFill := app.StudentIDFill
+	if req.StudentIDFill != nil {
+		studentIDFill = *req.StudentIDFill
+	}
+	if err := validateStudentIDFill(claims, studentIDFill); err != nil {
+		writeError(w, http.StatusBadRequest, "VALIDATION_ERROR", err.Error())
+		return
+	}
+	app.Claims = claims
+	app.StudentIDFill = studentIDFill
 	app.Name = name
 	app.Description = strings.TrimSpace(req.Description)
 	app.RedirectURIs = redirects
