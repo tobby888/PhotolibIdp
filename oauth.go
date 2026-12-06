@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/url"
 	"slices"
+	"strconv"
 	"strings"
 )
 
@@ -314,22 +315,40 @@ func (s *idpStore) handleExchangeToken(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	access, refresh, expiresIn := s.issueAppTokensLocked(app.ClientID, user.ID)
-	view := user.view()
-	writeOK(w, map[string]any{
-		"id":           view.ID,
-		"username":     view.Username,
-		"displayName":  view.DisplayName,
-		"email":        view.Email,
-		"phone":        view.Phone,
-		"wecomUserid":  view.WecomUserid,
-		"admin":        view.Admin,
-		"enabled":      view.Enabled,
+	writeOK(w, tokenExchangePayload(app, user, access, refresh, expiresIn))
+}
+
+// tokenExchangePayload is the authorization-code exchange response. Besides "user" it
+// repeats the identity at the top level, which is what Deplyt and older PhotoLib builds read.
+// Top-level email/phone/wecomUserid/studentId appear only when released to the application
+// (see claims.go); for an application on the legacy claim set the payload is unchanged.
+func tokenExchangePayload(app registeredApp, user userAccount, access, refresh string, expiresIn int64) map[string]any {
+	claims := app.userClaims(user, user.Enabled)
+	payload := map[string]any{
+		"id":           claims["id"],
+		"username":     user.Username,
+		"displayName":  user.DisplayName,
+		"admin":        user.Admin,
+		"enabled":      user.Enabled,
 		"accessToken":  access,
 		"refreshToken": refresh,
 		"tokenType":    "Bearer",
 		"expiresIn":    expiresIn,
-		"user":         view,
-	})
+		"user":         claims,
+	}
+	if app.releases(claimEmail) {
+		payload["email"] = user.Email
+	}
+	if app.releases(claimPhone) {
+		payload["phone"] = user.Phone
+	}
+	if app.releases(claimWecom) {
+		payload["wecomUserid"] = user.WecomUserid
+	}
+	if app.releases(claimStudentID) {
+		payload["studentId"] = user.StudentID
+	}
+	return payload
 }
 
 func (s *idpStore) handleRefreshToken(w http.ResponseWriter, r *http.Request) {
@@ -365,14 +384,13 @@ func (s *idpStore) handleRefreshToken(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	access, refresh, expiresIn := s.issueAppTokensLocked(app.ClientID, user.ID)
-	view := user.view()
 	writeOK(w, map[string]any{
 		"status":       "APPROVED",
 		"accessToken":  access,
 		"refreshToken": refresh,
 		"tokenType":    "Bearer",
 		"expiresIn":    expiresIn,
-		"user":         view,
+		"user":         app.userClaims(user, user.Enabled),
 	})
 }
 
@@ -417,7 +435,7 @@ func (s *idpStore) handleUserInfo(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusUnauthorized, "UNAUTHORIZED", "账号无权访问此应用")
 		return
 	}
-	writeOK(w, user.view())
+	writeOK(w, app.userClaims(user, user.Enabled))
 }
 
 func (s *idpStore) handleAppUsersSync(w http.ResponseWriter, r *http.Request) {
@@ -429,17 +447,112 @@ func (s *idpStore) handleAppUsersSync(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusUnauthorized, "UNAUTHORIZED", "应用客户端凭证无效")
 		return
 	}
-	users := make([]userView, 0, len(s.state.Users))
+	accounts := make([]userAccount, 0, len(s.state.Users))
 	for _, u := range s.state.Users {
-		if u.Deleted {
-			continue
+		if !u.Deleted {
+			accounts = append(accounts, u)
 		}
-		v := u.view()
-		v.Enabled = s.canAccessAppLocked(u, app)
-		users = append(users, v)
 	}
-	slices.SortFunc(users, func(a, b userView) int {
+	slices.SortFunc(accounts, func(a, b userAccount) int {
 		return cmp.Compare(a.ID, b.ID)
 	})
+	users := make([]map[string]any, 0, len(accounts))
+	for _, u := range accounts {
+		// "enabled" here means "may use this application", as it always has for this endpoint.
+		users = append(users, app.userClaims(u, s.canAccessAppLocked(u, app)))
+	}
 	writeOK(w, users)
+}
+
+// handleAppUser returns one account's profile as released to the calling application,
+// authenticated by client credentials. PhotoLib reads a signed-in member's student ID
+// through it instead of keeping its own copy (the IdP is the only place it is stored).
+func (s *idpStore) handleAppUser(w http.ResponseWriter, r *http.Request) {
+	clientID, secret := extractClientCredentials(r, r.URL.Query().Get("clientId"), "")
+	id, parseErr := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	app, ok := s.verifyClientLocked(clientID, secret)
+	if !ok {
+		writeError(w, http.StatusUnauthorized, "UNAUTHORIZED", "应用客户端凭证无效")
+		return
+	}
+	user, exists := s.state.Users[id]
+	if parseErr != nil || !exists || user.Deleted {
+		writeError(w, http.StatusNotFound, "RESOURCE_NOT_FOUND", "账号不存在")
+		return
+	}
+	writeOK(w, app.userClaims(user, s.canAccessAppLocked(user, app)))
+}
+
+// handleAppFillStudentID lets an application record the student ID of an account that has
+// none yet, on behalf of that signed-in member (PhotoLib's upload page asks the member to
+// type it). Guard rails:
+//   - the application must be allowed to both read and fill student IDs (studentIdFill);
+//   - the account must be allowed to use the application;
+//   - it only fills an empty field: a recorded ID is changed by an IdP administrator only
+//     (repeating the same value is accepted, so a retried request is harmless);
+//   - the usual format and uniqueness rules apply.
+func (s *idpStore) handleAppFillStudentID(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		StudentID string `json:"studentId"`
+	}
+	if err := readJSON(w, r, &req); err != nil {
+		writeError(w, http.StatusBadRequest, "VALIDATION_ERROR", "请求内容无法解析")
+		return
+	}
+	clientID, secret := extractClientCredentials(r, "", "")
+	id, parseErr := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	studentID, err := normalizeStudentID(req.StudentID)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	app, ok := s.verifyClientLocked(clientID, secret)
+	if !ok {
+		writeError(w, http.StatusUnauthorized, "UNAUTHORIZED", "应用客户端凭证无效")
+		return
+	}
+	if !app.StudentIDFill || !app.releases(claimStudentID) {
+		writeError(w, http.StatusForbidden, "FORBIDDEN", "该应用未获准补录学号")
+		return
+	}
+	user, exists := s.state.Users[id]
+	if parseErr != nil || !exists || user.Deleted {
+		writeError(w, http.StatusNotFound, "RESOURCE_NOT_FOUND", "账号不存在")
+		return
+	}
+	if !s.canAccessAppLocked(user, app) {
+		writeError(w, http.StatusForbidden, "FORBIDDEN", "该账号无权访问此应用")
+		return
+	}
+	if err != nil || studentID == "" {
+		message := errInvalidStudentID.Error()
+		if err == nil {
+			message = "请填写学号"
+		}
+		writeError(w, http.StatusBadRequest, "VALIDATION_ERROR", message)
+		return
+	}
+	if user.StudentID != "" {
+		if strings.EqualFold(user.StudentID, studentID) {
+			writeOK(w, app.userClaims(user, true))
+			return
+		}
+		writeError(w, http.StatusConflict, "RESOURCE_STATE_CONFLICT", "该账号已登记学号，如需更正请联系统一认证中心管理员")
+		return
+	}
+	if s.studentIDTakenLocked(studentID, user.ID) {
+		writeError(w, http.StatusConflict, "DUPLICATE_RESOURCE", "这个学号已登记在其他账号名下，请核对后重试或联系管理员")
+		return
+	}
+	previous := user
+	user.StudentID = studentID
+	user.Version++
+	user.UpdatedAt = s.now()
+	s.state.Users[id] = user
+	if err := s.persistLocked(); err != nil {
+		s.state.Users[id] = previous
+		writeError(w, http.StatusInternalServerError, "INTERNAL_ERROR", "无法保存学号")
+		return
+	}
+	writeOK(w, app.userClaims(user, true))
 }
