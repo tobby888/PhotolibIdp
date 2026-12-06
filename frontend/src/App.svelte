@@ -4,12 +4,14 @@
   import PasswordInput from './PasswordInput.svelte'
   import RegistrationCodes from './RegistrationCodes.svelte'
   import RegistrationReview from './RegistrationReview.svelte'
+  import StudentIdImport from './StudentIdImport.svelte'
   import Users from './Users.svelte'
   import { api } from './api.js'
   import { hashAfterLogout, parseHash } from './routing.js'
 
   const adminSections = [
     { id: 'users', label: '账号管理' },
+    { id: 'student-ids', label: '学号导入' },
     { id: 'apps', label: '应用注册与准入' },
     { id: 'codes', label: '注册码' },
     { id: 'reviews', label: '注册审核' },
@@ -412,6 +414,8 @@
         </div>
         {#if user.admin && active.id === 'users'}
           <Users currentUser={user} onExpired={expire} />
+        {:else if user.admin && active.id === 'student-ids'}
+          <StudentIdImport onExpired={expire} />
         {:else if user.admin && active.id === 'apps'}
           <Applications onExpired={expire} />
         {:else if user.admin && active.id === 'codes'}

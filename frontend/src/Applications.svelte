@@ -1,6 +1,7 @@
 <script>
   import { onMount } from 'svelte'
   import { api, date } from './api.js'
+  import { CLAIM_OPTIONS, DEFAULT_CLAIMS, describeClaims, effectiveStudentIdFill, toggleClaim } from './claims.js'
 
   let { onExpired } = $props()
   let apps = $state([])
@@ -15,6 +16,8 @@
   let editDialog
   let createPolicy = $state('ALL_AUTHENTICATED')
   let createAllowedUsers = $state([])
+  let createClaims = $state([...DEFAULT_CLAIMS])
+  let createStudentIdFill = $state(false)
   let editing = $state(null)
 
   async function reload() {
@@ -57,11 +60,15 @@
           homepageUrl: data.homepageUrl || '',
           accessPolicy: createPolicy,
           allowedUserIds: createPolicy === 'RESTRICTED' ? createAllowedUsers : [],
+          claims: createClaims,
+          studentIdFill: effectiveStudentIdFill(createClaims, createStudentIdFill),
         },
       })
       form.reset()
       createPolicy = 'ALL_AUTHENTICATED'
       createAllowedUsers = []
+      createClaims = [...DEFAULT_CLAIMS]
+      createStudentIdFill = false
       createDialog.close()
       issuedSecret = { name: res.app.name, clientId: res.app.clientId, clientSecret: res.clientSecret }
       await reload()
@@ -78,6 +85,8 @@
       ...app,
       redirectUrisText: (app.redirectUris || []).join('\n'),
       allowedUserIds: [...(app.allowedUserIds || [])],
+      claims: [...(app.claims || [])],
+      studentIdFill: Boolean(app.studentIdFill),
     }
     editDialog.showModal()
   }
@@ -99,6 +108,8 @@
           accessPolicy: editing.accessPolicy,
           allowedUserIds: editing.accessPolicy === 'RESTRICTED' ? editing.allowedUserIds : [],
           enabled: Boolean(editing.enabled),
+          claims: editing.claims,
+          studentIdFill: effectiveStudentIdFill(editing.claims, editing.studentIdFill),
           version: editing.version,
         },
       })
@@ -184,6 +195,7 @@
         <div class="metadata">
           <span>回调 URL: {#each app.redirectUris as uri, idx}{idx ? '、' : ''}<code>{uri}</code>{/each}</span>
           {#if app.homepageUrl}<span>主页: <code>{app.homepageUrl}</code></span>{/if}
+          <span>下发信息: {describeClaims(app.claims)}{app.studentIdFill ? '（可代用户补录学号）' : ''}</span>
           <span>更新于 {date(app.updatedAt)}</span>
         </div>
       </div>
@@ -231,6 +243,21 @@
           </div>
         </div>
       {/if}
+      <fieldset class="claim-fieldset">
+        <legend>向该应用下发的用户信息（账号、姓名、管理员标记始终下发）</legend>
+        <div class="claim-grid">
+          {#each CLAIM_OPTIONS as option (option.id)}
+            <label class="checkbox-inline">
+              <input type="checkbox" checked={createClaims.includes(option.id)} onchange={() => createClaims = toggleClaim(createClaims, option.id)} />
+              {option.label}
+            </label>
+          {/each}
+        </div>
+        <label class="checkbox-inline">
+          <input type="checkbox" bind:checked={createStudentIdFill} disabled={!createClaims.includes('studentId')} />
+          允许该应用为尚未登记学号的用户补录学号（只能写入空学号，不能修改已有学号）
+        </label>
+      </fieldset>
     </div>
     <div class="dialog-actions">
       <button type="button" class="button" onclick={() => createDialog.close()}>取消</button>
@@ -272,6 +299,21 @@
             </div>
           </div>
         {/if}
+        <fieldset class="claim-fieldset">
+          <legend>向该应用下发的用户信息（账号、姓名、管理员标记始终下发）</legend>
+          <div class="claim-grid">
+            {#each CLAIM_OPTIONS as option (option.id)}
+              <label class="checkbox-inline">
+                <input type="checkbox" checked={editing.claims.includes(option.id)} onchange={() => editing.claims = toggleClaim(editing.claims, option.id)} />
+                {option.label}
+              </label>
+            {/each}
+          </div>
+          <label class="checkbox-inline">
+            <input type="checkbox" bind:checked={editing.studentIdFill} disabled={!editing.claims.includes('studentId')} />
+            允许该应用为尚未登记学号的用户补录学号（只能写入空学号，不能修改已有学号）
+          </label>
+        </fieldset>
         <label class="checkbox-inline"><input type="checkbox" bind:checked={editing.enabled} /> 启用该应用</label>
       </div>
       <div class="dialog-actions">
