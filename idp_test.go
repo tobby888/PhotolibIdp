@@ -312,3 +312,157 @@ func TestRegistrationCodeApplicationAndAppAccessOAuthFlow(t *testing.T) {
 		t.Fatalf("deplyt token exchange failed: %d %s", rec.Code, rec.Body.String())
 	}
 }
+
+func TestAppPermissionsAssignmentPropagationAndRevocation(t *testing.T) {
+	_, handler := newTestServer(t)
+
+	rec, _ := requestJSON(t, handler, http.MethodPost, "/api/v1/auth/login", map[string]string{
+		"username": "admin",
+		"password": "AdminPass123",
+	}, nil, nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("admin login failed: %d", rec.Code)
+	}
+	adminCookie := rec.Result().Cookies()[0]
+
+	// Create a minister user
+	rec, createUserBody := requestJSON(t, handler, http.MethodPost, "/api/v1/users", map[string]any{
+		"username":    "minister1",
+		"displayName": "张部长",
+		"email":       "minister1@example.test",
+		"admin":       false,
+	}, adminCookie, nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("create user failed: %d %s", rec.Code, rec.Body.String())
+	}
+	userData := createUserBody["data"].(map[string]any)
+	initialPwd := userData["initialPassword"].(string)
+	ministerID := userData["user"].(map[string]any)["id"].(string)
+
+	// Minister logs in and changes initial password
+	rec, _ = requestJSON(t, handler, http.MethodPost, "/api/v1/auth/login", map[string]string{
+		"username": "minister1",
+		"password": initialPwd,
+	}, nil, nil)
+	ministerCookie := rec.Result().Cookies()[0]
+	rec, _ = requestJSON(t, handler, http.MethodPut, "/api/v1/auth/initial-password", map[string]string{
+		"initialPassword": initialPwd,
+		"newPassword":     "MinisterPass123",
+	}, ministerCookie, nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("change initial password failed: %d %s", rec.Code, rec.Body.String())
+	}
+
+	// Register PhotolibMail with application permissions and assign mail.compose to minister
+	rec, mailAppBody := requestJSON(t, handler, http.MethodPost, "/api/v1/apps", map[string]any{
+		"name":           "PhotolibMail",
+		"clientId":       "photolib-mail",
+		"redirectUris":   []string{"https://mail.example.test/auth/callback"},
+		"accessPolicy":   "RESTRICTED",
+		"allowedUserIds": []string{ministerID},
+		"permissions": []map[string]string{
+			{"code": "mail.compose", "name": "自定义消息发信"},
+			{"code": "mail.templates", "name": "模板管理"},
+			{"code": "mail.admin", "name": "邮件系统管理"},
+		},
+		"userPermissions": map[string][]string{
+			ministerID: {"mail.compose"},
+		},
+	}, adminCookie, nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("create photolib-mail app failed: %d %s", rec.Code, rec.Body.String())
+	}
+	appData := mailAppBody["data"].(map[string]any)
+	mailAppID := appData["app"].(map[string]any)["id"].(string)
+	mailSecret := appData["clientSecret"].(string)
+
+	// Minister authorizes and exchanges token -> receives only mail.compose
+	state, verifier := randomToken(), randomToken()
+	challenge := pkceChallenge(verifier)
+	rec, authBody := requestJSON(t, handler, http.MethodPost, "/api/v1/oauth/authorize", map[string]string{
+		"clientId":      "photolib-mail",
+		"redirectUri":   "https://mail.example.test/auth/callback",
+		"state":         state,
+		"codeChallenge": challenge,
+	}, ministerCookie, nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("authorize mail failed: %d %s", rec.Code, rec.Body.String())
+	}
+	cb, _ := url.Parse(authBody["data"].(map[string]any)["callbackUrl"].(string))
+	rec, tokenBody := requestJSON(t, handler, http.MethodPost, "/api/v1/oauth/token", map[string]string{
+		"clientId":     "photolib-mail",
+		"clientSecret": mailSecret,
+		"code":         cb.Query().Get("code"),
+		"verifier":     verifier,
+	}, nil, nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("exchange token failed: %d %s", rec.Code, rec.Body.String())
+	}
+	tokenData := tokenBody["data"].(map[string]any)
+	perms := tokenData["permissions"].([]any)
+	if len(perms) != 1 || perms[0] != "mail.compose" {
+		t.Fatalf("expected [mail.compose], got %v", perms)
+	}
+	accessToken := tokenData["accessToken"].(string)
+
+	// Userinfo returns permissions
+	rec, infoBody := requestJSON(t, handler, http.MethodGet, "/api/v1/oauth/userinfo", nil, nil, map[string]string{
+		"Authorization": "Bearer " + accessToken,
+	})
+	if rec.Code != http.StatusOK {
+		t.Fatalf("userinfo failed: %d %s", rec.Code, rec.Body.String())
+	}
+	infoPerms := infoBody["data"].(map[string]any)["permissions"].([]any)
+	if len(infoPerms) != 1 || infoPerms[0] != "mail.compose" {
+		t.Fatalf("expected userinfo permissions [mail.compose], got %v", infoPerms)
+	}
+
+	// App users sync includes permissions (admin automatically has all 3)
+	rec, syncBody := requestJSON(t, handler, http.MethodGet, "/api/v1/oauth/users?clientId=photolib-mail", nil, nil, map[string]string{
+		"X-Idp-Client-Secret": mailSecret,
+	})
+	if rec.Code != http.StatusOK {
+		t.Fatalf("app users sync failed: %d %s", rec.Code, rec.Body.String())
+	}
+	synced := syncBody["data"].([]any)
+	if len(synced) != 2 {
+		t.Fatalf("expected 2 synced users, got %d", len(synced))
+	}
+	var adminPermCount int
+	for _, raw := range synced {
+		u := raw.(map[string]any)
+		if u["username"] == "admin" {
+			adminPermCount = len(u["permissions"].([]any))
+		}
+	}
+	if adminPermCount != 3 {
+		t.Fatalf("expected admin to automatically inherit all 3 permissions, got %d", adminPermCount)
+	}
+
+	// Updating minister's permissions revokes existing access token immediately
+	rec, _ = requestJSON(t, handler, http.MethodPut, "/api/v1/apps/"+mailAppID, map[string]any{
+		"name":           "PhotolibMail",
+		"redirectUris":   []string{"https://mail.example.test/auth/callback"},
+		"accessPolicy":   "RESTRICTED",
+		"allowedUserIds": []string{ministerID},
+		"permissions": []map[string]string{
+			{"code": "mail.compose", "name": "自定义消息发信"},
+			{"code": "mail.templates", "name": "模板管理"},
+			{"code": "mail.admin", "name": "邮件系统管理"},
+		},
+		"userPermissions": map[string][]string{
+			ministerID: {"mail.compose", "mail.templates"},
+		},
+		"enabled": true,
+		"version": 1,
+	}, adminCookie, nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("update app permissions failed: %d %s", rec.Code, rec.Body.String())
+	}
+	rec, _ = requestJSON(t, handler, http.MethodGet, "/api/v1/oauth/userinfo", nil, nil, map[string]string{
+		"Authorization": "Bearer " + accessToken,
+	})
+	if rec.Code != http.StatusUnauthorized {
+		t.Fatalf("expected old token to be revoked after permission change, got %d", rec.Code)
+	}
+}

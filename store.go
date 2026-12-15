@@ -89,6 +89,17 @@ func (u userAccount) view() userView {
 	}
 }
 
+type appUserView struct {
+	userView
+	Permissions []string `json:"permissions"`
+}
+
+type appPermissionDef struct {
+	Code        string `json:"code"`
+	Name        string `json:"name"`
+	Description string `json:"description,omitempty"`
+}
+
 type registeredApp struct {
 	ID             int64    `json:"id"`
 	Name           string   `json:"name"`
@@ -105,29 +116,35 @@ type registeredApp struct {
 	Claims []string `json:"claims"`
 	// StudentIDFill lets this application record the student ID of an account that has none
 	// yet, on that account's behalf (PUT /api/v1/oauth/users/{id}/student-id).
-	StudentIDFill bool      `json:"studentIdFill,omitempty"`
-	Enabled       bool      `json:"enabled"`
-	Version       int       `json:"version"`
-	CreatedAt     time.Time `json:"createdAt"`
-	UpdatedAt     time.Time `json:"updatedAt"`
+	StudentIDFill      bool               `json:"studentIdFill,omitempty"`
+	Permissions        []appPermissionDef `json:"permissions,omitempty"`
+	DefaultPermissions []string           `json:"defaultPermissions,omitempty"`
+	UserPermissions    map[int64][]string `json:"userPermissions,omitempty"`
+	Enabled            bool               `json:"enabled"`
+	Version            int                `json:"version"`
+	CreatedAt          time.Time          `json:"createdAt"`
+	UpdatedAt          time.Time          `json:"updatedAt"`
 }
 
 type appView struct {
-	ID             string    `json:"id"`
-	Name           string    `json:"name"`
-	Description    string    `json:"description,omitempty"`
-	ClientID       string    `json:"clientId"`
-	RedirectURIs   []string  `json:"redirectUris"`
-	HomepageURL    string    `json:"homepageUrl,omitempty"`
-	WebhookURL     string    `json:"webhookUrl,omitempty"`
-	AccessPolicy   string    `json:"accessPolicy"`
-	AllowedUserIDs []string  `json:"allowedUserIds"`
-	Claims         []string  `json:"claims"`
-	StudentIDFill  bool      `json:"studentIdFill"`
-	Enabled        bool      `json:"enabled"`
-	Version        int       `json:"version"`
-	CreatedAt      time.Time `json:"createdAt"`
-	UpdatedAt      time.Time `json:"updatedAt"`
+	ID                 string              `json:"id"`
+	Name               string              `json:"name"`
+	Description        string              `json:"description,omitempty"`
+	ClientID           string              `json:"clientId"`
+	RedirectURIs       []string            `json:"redirectUris"`
+	HomepageURL        string              `json:"homepageUrl,omitempty"`
+	WebhookURL         string              `json:"webhookUrl,omitempty"`
+	AccessPolicy       string              `json:"accessPolicy"`
+	AllowedUserIDs     []string            `json:"allowedUserIds"`
+	Claims             []string            `json:"claims"`
+	StudentIDFill      bool                `json:"studentIdFill"`
+	Permissions        []appPermissionDef  `json:"permissions"`
+	DefaultPermissions []string            `json:"defaultPermissions"`
+	UserPermissions    map[string][]string `json:"userPermissions"`
+	Enabled            bool                `json:"enabled"`
+	Version            int                 `json:"version"`
+	CreatedAt          time.Time           `json:"createdAt"`
+	UpdatedAt          time.Time           `json:"updatedAt"`
 }
 
 func (a registeredApp) view() appView {
@@ -135,22 +152,36 @@ func (a registeredApp) view() appView {
 	for _, id := range a.AllowedUserIDs {
 		allowed = append(allowed, strconv.FormatInt(id, 10))
 	}
+	perms := make([]appPermissionDef, len(a.Permissions))
+	copy(perms, a.Permissions)
+	defaults := make([]string, len(a.DefaultPermissions))
+	copy(defaults, a.DefaultPermissions)
+	userPerms := make(map[string][]string, len(a.UserPermissions))
+	for uid, list := range a.UserPermissions {
+		if len(list) == 0 {
+			continue
+		}
+		userPerms[strconv.FormatInt(uid, 10)] = slices.Clone(list)
+	}
 	return appView{
-		ID:             strconv.FormatInt(a.ID, 10),
-		Name:           a.Name,
-		Description:    a.Description,
-		ClientID:       a.ClientID,
-		RedirectURIs:   slices.Clone(a.RedirectURIs),
-		HomepageURL:    a.HomepageURL,
-		WebhookURL:     a.WebhookURL,
-		AccessPolicy:   a.AccessPolicy,
-		AllowedUserIDs: allowed,
-		Claims:         slices.Clone(a.Claims),
-		StudentIDFill:  a.StudentIDFill,
-		Enabled:        a.Enabled,
-		Version:        a.Version,
-		CreatedAt:      a.CreatedAt,
-		UpdatedAt:      a.UpdatedAt,
+		ID:                 strconv.FormatInt(a.ID, 10),
+		Name:               a.Name,
+		Description:        a.Description,
+		ClientID:           a.ClientID,
+		RedirectURIs:       slices.Clone(a.RedirectURIs),
+		HomepageURL:        a.HomepageURL,
+		WebhookURL:         a.WebhookURL,
+		AccessPolicy:       a.AccessPolicy,
+		AllowedUserIDs:     allowed,
+		Claims:             slices.Clone(a.Claims),
+		StudentIDFill:      a.StudentIDFill,
+		Permissions:        perms,
+		DefaultPermissions: defaults,
+		UserPermissions:    userPerms,
+		Enabled:            a.Enabled,
+		Version:            a.Version,
+		CreatedAt:          a.CreatedAt,
+		UpdatedAt:          a.UpdatedAt,
 	}
 }
 

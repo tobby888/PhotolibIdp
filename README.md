@@ -142,6 +142,17 @@ server {
        IDP_CLIENT_ID=deplyt
        IDP_CLIENT_SECRET='生成的密钥'
        ```
+   - **注册 PhotolibMail**：
+     - 应用名称：`PhotolibMail`
+     - Client ID：`photolib-mail`
+     - 回调 URL：`https://mail.example.com/auth/callback`
+     - 访问准入策略：选择「仅允许管理员和下方勾选的账号登录」（`RESTRICTED`），点击「填入 PhotolibMail 推荐权限」（`mail.compose` / `mail.templates` / `mail.admin`），按成员勾选对应权限（例如为部长勾选 `mail.compose` 自定义消息发信，系统管理员默认自动拥有全部权限）。
+     - 复制生成的 `Client ID` 和 `Client Secret` 填入 PhotolibMail 的 `.env`：
+       ```dotenv
+       IDP_PUBLIC_URL=https://auth.example.com
+       IDP_CLIENT_ID=photolib-mail
+       IDP_CLIENT_SECRET='生成的密钥'
+       ```
 2. **注册码与注册审核**：
    - 管理员在 PhotolibIdp 的 **「注册码」** 页新建注册码（可勾选审核通过后自动授予访问权的应用），把注册码与 PhotolibIdp 注册页链接（`https://auth.example.com/#register`）发给新成员。
    - 新成员提交申请后，管理员在 **「注册审核」** 页一键通过即可建号并授予应用访问权。
