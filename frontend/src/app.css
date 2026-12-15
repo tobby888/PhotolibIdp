@@ -95,7 +95,7 @@ h1 { font-size: clamp(1.65rem, 5vw, 2.2rem); line-height: 1.2; letter-spacing: -
 .status.failed { background: #ffebef; color: #8e2537; }
 .status.running { background: #e0f2fe; color: #1d4ed8; }
 .secret-box { margin-top: 12px; padding: 12px; border-radius: 8px; background: #fef3c7; border: 1px solid #f59e0b; color: #78350f; }
-.user-checklist { max-height: 190px; overflow-y: auto; border: 1px solid var(--line); border-radius: 8px; padding: 10px; display: grid; gap: 6px; }
+.user-checklist { max-height: 240px; overflow-y: auto; border: 1px solid var(--line); border-radius: 8px; padding: 10px; display: grid; gap: 8px; }
 .import-grid { grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); width: 100%; margin-top: 0; }
 .table-scroll { overflow-x: auto; }
 .data-table { width: 100%; border-collapse: collapse; font-size: .88rem; }
@@ -106,7 +106,13 @@ h1 { font-size: clamp(1.65rem, 5vw, 2.2rem); line-height: 1.2; letter-spacing: -
 .claim-grid { display: flex; flex-wrap: wrap; gap: 6px 16px; }
 .claim-fieldset { display: grid; gap: 8px; margin: 0; padding: 10px 12px; border: 1px solid var(--line); border-radius: 8px; }
 .claim-fieldset legend { padding: 0 4px; font-size: .9rem; font-weight: 600; }
-dialog { width: min(540px, calc(100% - 32px)); border: 1px solid var(--line); border-radius: 12px; padding: 24px; }
+.perm-section { border: 1px solid var(--line); border-radius: 10px; padding: 12px; background: #f8fafc; display: grid; gap: 10px; }
+.perm-header { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
+.perm-def-row { display: grid; grid-template-columns: minmax(110px, 1fr) minmax(110px, 1fr) minmax(130px, 1.4fr) auto; gap: 6px; align-items: center; }
+.user-perm-item { display: grid; gap: 6px; padding: 6px 8px; border-radius: 6px; background: white; border: 1px solid #e8ecf3; }
+.perm-chips { display: flex; flex-wrap: wrap; gap: 6px 12px; padding-left: 24px; }
+.perm-chips label { font-size: .82rem !important; color: var(--muted); }
+dialog { width: min(680px, calc(100% - 32px)); border: 1px solid var(--line); border-radius: 12px; padding: 24px; }
 dialog::backdrop { background: #181e2b80; }
 .dialog-actions { display: flex; justify-content: end; flex-wrap: wrap; gap: 8px; margin-top: 18px; }
 @media (max-width: 780px) {

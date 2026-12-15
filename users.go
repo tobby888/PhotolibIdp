@@ -732,6 +732,20 @@ func (s *idpStore) handleDeleteUser(w http.ResponseWriter, r *http.Request, curr
 	existing.Version++
 	existing.UpdatedAt = s.now()
 	s.state.Users[id] = existing
+	for appID, app := range s.state.Apps {
+		changed := false
+		if slices.Contains(app.AllowedUserIDs, id) {
+			app.AllowedUserIDs = slices.DeleteFunc(app.AllowedUserIDs, func(uid int64) bool { return uid == id })
+			changed = true
+		}
+		if _, hasPerms := app.UserPermissions[id]; hasPerms {
+			delete(app.UserPermissions, id)
+			changed = true
+		}
+		if changed {
+			s.state.Apps[appID] = app
+		}
+	}
 	s.revokeUserSessionsLocked(id)
 	if err := s.persistLocked(); err != nil {
 		s.mu.Unlock()

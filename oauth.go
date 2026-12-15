@@ -81,6 +81,7 @@ func (s *idpStore) handleInspectAuthorize(w http.ResponseWriter, r *http.Request
 		return
 	}
 	allowed := s.canAccessAppLocked(user, app)
+	perms := s.effectiveAppPermissionsLocked(user, app)
 	s.mu.Unlock()
 	writeOK(w, map[string]any{
 		"app": map[string]string{
@@ -90,8 +91,9 @@ func (s *idpStore) handleInspectAuthorize(w http.ResponseWriter, r *http.Request
 			"clientId":    app.ClientID,
 			"redirectUri": matchedRedirect,
 		},
-		"user":    user.view(),
-		"allowed": allowed,
+		"user":        user.view(),
+		"allowed":     allowed,
+		"permissions": perms,
 	})
 }
 
@@ -315,21 +317,24 @@ func (s *idpStore) handleExchangeToken(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	access, refresh, expiresIn := s.issueAppTokensLocked(app.ClientID, user.ID)
-	writeOK(w, tokenExchangePayload(app, user, access, refresh, expiresIn))
+	perms := s.effectiveAppPermissionsLocked(user, app)
+	writeOK(w, tokenExchangePayload(app, user, perms, access, refresh, expiresIn))
 }
 
 // tokenExchangePayload is the authorization-code exchange response. Besides "user" it
 // repeats the identity at the top level, which is what Deplyt and older PhotoLib builds read.
 // Top-level email/phone/wecomUserid/studentId appear only when released to the application
 // (see claims.go); for an application on the legacy claim set the payload is unchanged.
-func tokenExchangePayload(app registeredApp, user userAccount, access, refresh string, expiresIn int64) map[string]any {
+func tokenExchangePayload(app registeredApp, user userAccount, perms []string, access, refresh string, expiresIn int64) map[string]any {
 	claims := app.userClaims(user, user.Enabled)
+	claims["permissions"] = perms
 	payload := map[string]any{
 		"id":           claims["id"],
 		"username":     user.Username,
 		"displayName":  user.DisplayName,
 		"admin":        user.Admin,
 		"enabled":      user.Enabled,
+		"permissions":  perms,
 		"accessToken":  access,
 		"refreshToken": refresh,
 		"tokenType":    "Bearer",
@@ -384,13 +389,17 @@ func (s *idpStore) handleRefreshToken(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	access, refresh, expiresIn := s.issueAppTokensLocked(app.ClientID, user.ID)
+	perms := s.effectiveAppPermissionsLocked(user, app)
+	claims := app.userClaims(user, user.Enabled)
+	claims["permissions"] = perms
 	writeOK(w, map[string]any{
 		"status":       "APPROVED",
 		"accessToken":  access,
 		"refreshToken": refresh,
 		"tokenType":    "Bearer",
 		"expiresIn":    expiresIn,
-		"user":         app.userClaims(user, user.Enabled),
+		"permissions":  perms,
+		"user":         claims,
 	})
 }
 
@@ -435,7 +444,9 @@ func (s *idpStore) handleUserInfo(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusUnauthorized, "UNAUTHORIZED", "账号无权访问此应用")
 		return
 	}
-	writeOK(w, app.userClaims(user, user.Enabled))
+	claims := app.userClaims(user, user.Enabled)
+	claims["permissions"] = s.effectiveAppPermissionsLocked(user, app)
+	writeOK(w, claims)
 }
 
 func (s *idpStore) handleAppUsersSync(w http.ResponseWriter, r *http.Request) {
@@ -459,7 +470,9 @@ func (s *idpStore) handleAppUsersSync(w http.ResponseWriter, r *http.Request) {
 	users := make([]map[string]any, 0, len(accounts))
 	for _, u := range accounts {
 		// "enabled" here means "may use this application", as it always has for this endpoint.
-		users = append(users, app.userClaims(u, s.canAccessAppLocked(u, app)))
+		claims := app.userClaims(u, s.canAccessAppLocked(u, app))
+		claims["permissions"] = s.effectiveAppPermissionsLocked(u, app)
+		users = append(users, claims)
 	}
 	writeOK(w, users)
 }
