@@ -221,7 +221,13 @@ func (s *idpStore) handleGetSettings(w http.ResponseWriter, _ *http.Request) {
 	s.mu.Lock()
 	settings := s.state.Settings
 	s.mu.Unlock()
-	writeOK(w, settings)
+	writeOK(w, map[string]any{
+		"slogan":    settings.Slogan,
+		"updatedAt": settings.UpdatedAt,
+		// mailEnabled tells the sign-in pages whether e-mail verification and
+		// self-service password reset can work.
+		"mailEnabled": s.mailer != nil,
+	})
 }
 
 func (s *idpStore) handleUpdateSettings(w http.ResponseWriter, r *http.Request, _ userAccount) {

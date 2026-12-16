@@ -31,6 +31,10 @@ func run(logger *slog.Logger) error {
 	if err != nil {
 		return err
 	}
+	store.logger = logger
+	if store.mailer == nil {
+		logger.Warn("IDP_MAIL_URL is not set: registration e-mail verification and password reset by e-mail are unavailable")
+	}
 	handler, err := newServerHandler(store)
 	if err != nil {
 		return err
@@ -71,6 +75,9 @@ func run(logger *slog.Logger) error {
 func newServerHandler(store *idpStore) (http.Handler, error) {
 	mux := http.NewServeMux()
 	limiter := newRegistrationRateLimiter()
+	// Endpoints that send e-mail get a separate, tighter per-IP budget (plus per-address limits).
+	mailLimiter := newIPRateLimiter(30*time.Second, 5)
+	verifyLimiter := newIPRateLimiter(5*time.Second, 10)
 
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusNoContent)
@@ -81,6 +88,11 @@ func newServerHandler(store *idpStore) (http.Handler, error) {
 	// Public & OAuth token endpoints (called server-to-server or before authentication)
 	mux.HandleFunc("GET /api/v1/settings", store.handleGetSettings)
 	mux.HandleFunc("POST /api/v1/public/registrations", store.requireSameOrigin(store.handlePublicRegister(limiter)))
+	mux.HandleFunc("POST /api/v1/public/registrations/email-code", store.requireSameOrigin(store.handleSendRegistrationEmailCode(mailLimiter)))
+	mux.HandleFunc("POST /api/v1/public/registrations/email-code/verify", store.requireSameOrigin(store.handleVerifyRegistrationEmailCode(verifyLimiter)))
+	mux.HandleFunc("POST /api/v1/public/password-resets", store.requireSameOrigin(store.handleRequestPasswordReset(mailLimiter)))
+	mux.HandleFunc("POST /api/v1/public/password-resets/inspect", store.requireSameOrigin(store.handleInspectPasswordReset))
+	mux.HandleFunc("POST /api/v1/public/password-resets/confirm", store.requireSameOrigin(store.handleConfirmPasswordReset))
 	mux.HandleFunc("POST /api/v1/oauth/token", store.handleExchangeToken)
 	mux.HandleFunc("POST /api/v1/oauth/token/refresh", store.handleRefreshToken)
 	mux.HandleFunc("POST /api/v1/oauth/token/revoke", store.handleRevokeToken)

@@ -28,6 +28,8 @@ func newTestServer(t *testing.T) (*idpStore, http.Handler) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	store.mailer = &recordingMailer{}
+	store.background = func(f func()) { f() }
 	handler, err := newServerHandler(store)
 	if err != nil {
 		t.Fatal(err)
@@ -137,7 +139,7 @@ func TestAdminLoginSloganAndAccountLifecycle(t *testing.T) {
 }
 
 func TestRegistrationCodeApplicationAndAppAccessOAuthFlow(t *testing.T) {
-	_, handler := newTestServer(t)
+	store, handler := newTestServer(t)
 
 	rec, _ := requestJSON(t, handler, http.MethodPost, "/api/v1/auth/login", map[string]string{
 		"username": "admin",
@@ -182,7 +184,8 @@ func TestRegistrationCodeApplicationAndAppAccessOAuthFlow(t *testing.T) {
 	}
 	regCode := codeBody["data"].(map[string]any)["code"].(string)
 
-	// 3. Student submits registration application with formatted code
+	// 3. Student verifies their e-mail, then submits the application with a formatted code
+	emailToken := verifyRegistrationEmail(t, store, handler, regCode, "newmember@example.test")
 	rec, subBody := requestJSON(t, handler, http.MethodPost, "/api/v1/public/registrations", map[string]string{
 		"code":            regCode[:4] + "-" + regCode[4:],
 		"username":        "newmember",
@@ -190,6 +193,7 @@ func TestRegistrationCodeApplicationAndAppAccessOAuthFlow(t *testing.T) {
 		"email":           "newmember@example.test",
 		"password":        "MemberPass123",
 		"confirmPassword": "MemberPass123",
+		"emailToken":      emailToken,
 	}, nil, nil)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("submit registration failed: %d %s", rec.Code, rec.Body.String())

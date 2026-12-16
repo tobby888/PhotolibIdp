@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -263,8 +264,21 @@ type idpStore struct {
 	grants        map[string]authGrant
 	accessTokens  map[string]issuedToken
 	refreshTokens map[string]issuedToken
-	now           func() time.Time
+	// In-memory e-mail flows (see emailverify.go and passwordreset.go). Keys of emailTickets
+	// and resetTokens are SHA-256 hashes of the tokens handed to the browser.
+	emailCodes   map[string]emailVerification
+	emailTickets map[string]emailTicket
+	resetTokens  map[string]passwordResetToken
+	resetSentAt  map[int64]time.Time
+	mailer       mailSender // nil when PhotolibMail is not configured
+	logger       *slog.Logger
+	// background runs work that must not delay the HTTP response (tests run it inline).
+	background func(func())
+	now        func() time.Time
 }
+
+// beijing is used for human-readable times in e-mails.
+var beijing = time.FixedZone("CST", 8*60*60)
 
 func openStore(cfg config) (*idpStore, error) {
 	if err := os.MkdirAll(cfg.stateDir, 0700); err != nil {
@@ -277,7 +291,16 @@ func openStore(cfg config) (*idpStore, error) {
 		grants:        make(map[string]authGrant),
 		accessTokens:  make(map[string]issuedToken),
 		refreshTokens: make(map[string]issuedToken),
+		emailCodes:    make(map[string]emailVerification),
+		emailTickets:  make(map[string]emailTicket),
+		resetTokens:   make(map[string]passwordResetToken),
+		resetSentAt:   make(map[int64]time.Time),
+		logger:        slog.Default(),
+		background:    func(f func()) { go f() },
 		now:           func() time.Time { return time.Now().UTC().Truncate(time.Second) },
+	}
+	if cfg.mailURL != "" {
+		store.mailer = newPhotolibMailClient(cfg.mailURL, cfg.mailToken)
 	}
 	data, err := os.ReadFile(store.path)
 	if errors.Is(err, os.ErrNotExist) {
