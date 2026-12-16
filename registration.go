@@ -23,6 +23,8 @@ const (
 
 type registrationRateLimiter struct {
 	mu       sync.Mutex
+	every    time.Duration
+	burst    int
 	visitors map[string]*visitorLimiter
 }
 
@@ -32,7 +34,12 @@ type visitorLimiter struct {
 }
 
 func newRegistrationRateLimiter() *registrationRateLimiter {
-	return &registrationRateLimiter{visitors: make(map[string]*visitorLimiter)}
+	return newIPRateLimiter(10*time.Second, 6)
+}
+
+// newIPRateLimiter allows burst requests per client IP, refilled one every interval.
+func newIPRateLimiter(every time.Duration, burst int) *registrationRateLimiter {
+	return &registrationRateLimiter{every: every, burst: burst, visitors: make(map[string]*visitorLimiter)}
 }
 
 func (l *registrationRateLimiter) allow(ip string) bool {
@@ -49,7 +56,7 @@ func (l *registrationRateLimiter) allow(ip string) bool {
 	}
 	v, ok := l.visitors[ip]
 	if !ok {
-		v = &visitorLimiter{limiter: rate.NewLimiter(rate.Every(10*time.Second), 6)}
+		v = &visitorLimiter{limiter: rate.NewLimiter(rate.Every(l.every), l.burst)}
 		l.visitors[ip] = v
 	}
 	v.lastSeen = now
@@ -278,6 +285,34 @@ func (s *idpStore) codeValueExistsLocked(code string) bool {
 	return false
 }
 
+// activeRegistrationCodeLocked returns the registration code with the given normalized value
+// if applicants may currently use it.
+func (s *idpStore) activeRegistrationCodeLocked(normalized string, now time.Time) (registrationCode, *httpError) {
+	invalid := func(message string) (registrationCode, *httpError) {
+		return registrationCode{}, &httpError{status: http.StatusBadRequest, code: "VALIDATION_ERROR", message: message}
+	}
+	if len(normalized) != registrationCodeLength {
+		return invalid("注册码无效，请核对后重新输入")
+	}
+	for _, c := range s.state.Codes {
+		if c.Code != normalized {
+			continue
+		}
+		switch {
+		case !c.Enabled:
+			return invalid("该注册码已停用")
+		case now.Before(c.ValidFrom):
+			return invalid("该注册码尚未生效")
+		case !now.Before(c.ValidUntil):
+			return invalid("该注册码已过期")
+		case c.UsedCount >= c.MaxUses:
+			return invalid("该注册码的注册名额已满")
+		}
+		return c, nil
+	}
+	return invalid("注册码无效，请核对后重新输入")
+}
+
 func (s *idpStore) parseAppIDsLocked(raw []string) ([]int64, error) {
 	var ids []int64
 	for _, item := range raw {
@@ -416,6 +451,9 @@ func (s *idpStore) handlePublicRegister(limiter *registrationRateLimiter) http.H
 			Email           string `json:"email"`
 			Password        string `json:"password"`
 			ConfirmPassword string `json:"confirmPassword"`
+			// EmailToken proves the applicant received the verification code sent to Email
+			// (see emailverify.go); it is issued by POST /api/v1/public/registrations/email-code/verify.
+			EmailToken string `json:"emailToken"`
 		}
 		if err := readJSON(w, r, &req); err != nil {
 			writeError(w, http.StatusBadRequest, "VALIDATION_ERROR", "请求内容无法解析")
@@ -461,35 +499,13 @@ func (s *idpStore) handlePublicRegister(limiter *registrationRateLimiter) http.H
 
 		s.mu.Lock()
 		defer s.mu.Unlock()
-		var matched *registrationCode
-		for _, c := range s.state.Codes {
-			if c.Code == normalizedCode {
-				copyCode := c
-				matched = &copyCode
-				break
-			}
-		}
-		if matched == nil {
-			writeError(w, http.StatusBadRequest, "VALIDATION_ERROR", "注册码无效，请核对后重新输入")
-			return
-		}
 		now := s.now()
-		if !matched.Enabled {
-			writeError(w, http.StatusBadRequest, "VALIDATION_ERROR", "该注册码已停用")
+		code, codeErr := s.activeRegistrationCodeLocked(normalizedCode, now)
+		if codeErr != nil {
+			writeError(w, codeErr.status, codeErr.code, codeErr.message)
 			return
 		}
-		if now.Before(matched.ValidFrom) {
-			writeError(w, http.StatusBadRequest, "VALIDATION_ERROR", "该注册码尚未生效")
-			return
-		}
-		if !now.Before(matched.ValidUntil) {
-			writeError(w, http.StatusBadRequest, "VALIDATION_ERROR", "该注册码已过期")
-			return
-		}
-		if matched.UsedCount >= matched.MaxUses {
-			writeError(w, http.StatusBadRequest, "VALIDATION_ERROR", "该注册码的注册名额已满")
-			return
-		}
+		matched := &code
 		if s.usernameTakenLocked(username, 0) {
 			writeError(w, http.StatusConflict, "DUPLICATE_RESOURCE", "该登录账号已被使用，请换一个")
 			return
@@ -498,7 +514,13 @@ func (s *idpStore) handlePublicRegister(limiter *registrationRateLimiter) http.H
 			writeError(w, http.StatusConflict, "DUPLICATE_RESOURCE", "该邮箱已被使用，请换一个")
 			return
 		}
+		ticketKey, ticketErr := s.verifiedEmailTicketLocked(req.EmailToken, email, now)
+		if ticketErr != nil {
+			writeError(w, ticketErr.status, ticketErr.code, ticketErr.message)
+			return
+		}
 
+		previousCode := *matched
 		matched.UsedCount++
 		matched.Version++
 		matched.UpdatedAt = now
@@ -522,9 +544,13 @@ func (s *idpStore) handlePublicRegister(limiter *registrationRateLimiter) http.H
 		s.state.Applications[appID] = application
 		if err := s.persistLocked(); err != nil {
 			delete(s.state.Applications, appID)
+			s.state.Codes[previousCode.ID] = previousCode
+			s.state.NextApplicationID--
 			writeError(w, http.StatusInternalServerError, "INTERNAL_ERROR", "无法保存注册申请")
 			return
 		}
+		// The verified e-mail is spent on this application; a second application needs a new code.
+		delete(s.emailTickets, ticketKey)
 		writeOK(w, map[string]string{
 			"id":          strconv.FormatInt(application.ID, 10),
 			"username":    application.Username,

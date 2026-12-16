@@ -1,13 +1,16 @@
 <script>
   import { onMount } from 'svelte'
   import Applications from './Applications.svelte'
+  import ForgotPassword from './ForgotPassword.svelte'
   import PasswordInput from './PasswordInput.svelte'
+  import Register from './Register.svelte'
   import RegistrationCodes from './RegistrationCodes.svelte'
   import RegistrationReview from './RegistrationReview.svelte'
   import StudentIdImport from './StudentIdImport.svelte'
   import Users from './Users.svelte'
   import { api } from './api.js'
-  import { hashAfterLogout, parseHash } from './routing.js'
+  import ResetPassword from './ResetPassword.svelte'
+  import { hashAfterLogout, parseHash, resetTokenFromQuery } from './routing.js'
 
   const adminSections = [
     { id: 'users', label: '账号管理' },
@@ -22,8 +25,20 @@
     { id: 'settings', label: '个人安全' },
   ]
 
+  let resetToken = $state('')
+
   function readLocationRoute() {
-    return parseHash(location.hash, location.search)
+    const route = parseHash(location.hash, location.search)
+    if (route.route === 'reset-password') {
+      const token = resetTokenFromQuery(route.query)
+      if (token) {
+        // Keep the one-time token in memory only and drop it from the address bar and history.
+        resetToken = token
+        history.replaceState(null, '', location.pathname + '#reset-password')
+        return { route: 'reset-password', query: '' }
+      }
+    }
+    return route
   }
 
   let parsed = $state(readLocationRoute())
@@ -35,7 +50,7 @@
   let busy = $state(false)
   let error = $state('')
   let feedback = $state('')
-  let registerSubmitted = $state(null)
+  let mailEnabled = $state(true)
   let oauthContext = $state(null)
   let oauthLoading = $state(false)
 
@@ -49,6 +64,7 @@
         slogan = s.slogan
         sloganInput = s.slogan
       }
+      mailEnabled = s?.mailEnabled !== false
     } catch {
       // keep default slogan
     }
@@ -114,33 +130,6 @@
         body: { username: data.username, password: data.password },
       })
       await loadSession()
-    } catch (err) {
-      error = err.message
-    } finally {
-      busy = false
-    }
-  }
-
-  async function submitRegister(event) {
-    event.preventDefault()
-    if (busy) return
-    const form = event.currentTarget
-    const data = Object.fromEntries(new FormData(form))
-    busy = true
-    error = ''
-    try {
-      registerSubmitted = await api('/api/v1/public/registrations', {
-        method: 'POST',
-        body: {
-          code: data.code,
-          username: data.username,
-          displayName: data.displayName,
-          email: data.email,
-          password: data.password,
-          confirmPassword: data.confirmPassword,
-        },
-      })
-      form.reset()
     } catch (err) {
       error = err.message
     } finally {
@@ -287,37 +276,28 @@
       <p style="margin-top:20px" role="status">正在检查登录状态…</p>
     </section>
   </main>
+{:else if parsed.route === 'reset-password'}
+  <main class="login">
+    <section class="login-card">
+      <div class="brand"><span>PhotolibIdp</span><small>{slogan}</small></div>
+      {#key resetToken}
+        <!-- The server revokes every session of the account on success, including this browser's. -->
+        <ResetPassword token={resetToken} onCompleted={() => { user = null; accessibleApps = [] }} />
+      {/key}
+    </section>
+  </main>
 {:else if !user && parsed.route === 'register'}
   <main class="login">
     <section class="login-card">
       <div class="brand"><span>PhotolibIdp</span><small>{slogan}</small></div>
-      <h1>使用注册码注册账号</h1>
-      {#if registerSubmitted}
-        <p class="notice success" role="status">
-          {registerSubmitted.displayName}，你的账号 <code>@{registerSubmitted.username}</code> 注册申请已提交，正在等待管理员审核。审核通过后即可使用该账号登录。
-        </p>
-        <div class="login-actions">
-          <a class="button primary" href="#login" onclick={() => registerSubmitted = null}>返回登录</a>
-        </div>
-      {:else}
-        <p>注册码由管理员发放。提交申请后需经管理员审核通过方可登录。</p>
-        {#if error}<p class="notice danger" role="alert">{error}</p>{/if}
-        <form class="form-stack" onsubmit={submitRegister}>
-          <label>注册码 <input name="code" required placeholder="16 位注册码（支持带连字符）" autocomplete="off" /></label>
-          <label>
-            登录账号
-            <input name="username" required pattern="[A-Za-z0-9_.-]{3,64}" placeholder="3-64 位字母、数字或 ._-" autocomplete="username" />
-          </label>
-          <label>真实姓名 <input name="displayName" required maxlength="50" placeholder="请如实填写真实姓名，用于管理员审核" autocomplete="name" /></label>
-          <label>邮箱 <input name="email" type="email" required maxlength="255" placeholder="name@example.com" autocomplete="email" /></label>
-          <PasswordInput label="密码" name="password" required minlength="10" maxlength="72" placeholder="至少 10 位，同时包含字母和数字" autocomplete="new-password" />
-          <PasswordInput label="确认密码" name="confirmPassword" required minlength="10" maxlength="72" placeholder="再次输入密码" autocomplete="new-password" />
-          <div class="login-actions">
-            <button type="submit" class="button primary" disabled={busy}>提交注册申请</button>
-            <a class="button" href="#login">已有账号，返回登录</a>
-          </div>
-        </form>
-      {/if}
+      <Register {mailEnabled} />
+    </section>
+  </main>
+{:else if !user && parsed.route === 'forgot-password'}
+  <main class="login">
+    <section class="login-card">
+      <div class="brand"><span>PhotolibIdp</span><small>{slogan}</small></div>
+      <ForgotPassword {mailEnabled} />
     </section>
   </main>
 {:else if !user}
@@ -330,6 +310,7 @@
       <form class="form-stack" onsubmit={signIn}>
         <label>账号或邮箱 <input name="username" required autocomplete="username" placeholder="请输入登录账号或邮箱" /></label>
         <PasswordInput label="密码" name="password" required autocomplete="current-password" placeholder="请输入密码" />
+        <div class="form-aux"><a href="#forgot-password">忘记密码？</a></div>
         <div class="login-actions">
           <button type="submit" class="button primary" disabled={busy}>登录</button>
           <a class="button" href="#register">有注册码？申请注册账号</a>

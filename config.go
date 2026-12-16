@@ -3,6 +3,7 @@ package main
 import (
 	"errors"
 	"fmt"
+	"net"
 	"net/url"
 	"os"
 	"strings"
@@ -18,7 +19,11 @@ type config struct {
 	adminDisplayName string
 	adminPassword    string
 	adminEmail       string
-	values           map[string]string
+	// mailURL / mailToken point at PhotolibMail's unified send API. Both empty disables
+	// e-mail (registration verification and self-service password reset are then refused).
+	mailURL   string
+	mailToken string
+	values    map[string]string
 }
 
 func loadConfig(path string) (config, error) {
@@ -53,6 +58,17 @@ func parseConfig(values map[string]string) (config, error) {
 	if adminName == "" {
 		adminName = "系统管理员"
 	}
+	mailToken := strings.Trim(values["IDP_MAIL_TOKEN"], `'" `)
+	mailURL := ""
+	if raw := strings.Trim(values["IDP_MAIL_URL"], `'" `); raw != "" || mailToken != "" {
+		mailURL, err = mailServiceURL(raw)
+		if err != nil {
+			return config{}, err
+		}
+		if mailToken == "" {
+			return config{}, errors.New("IDP_MAIL_TOKEN is required when IDP_MAIL_URL is set")
+		}
+	}
 	return config{
 		listenAddr:       addr,
 		publicOrigin:     origin,
@@ -61,8 +77,28 @@ func parseConfig(values map[string]string) (config, error) {
 		adminDisplayName: adminName,
 		adminPassword:    strings.Trim(values["IDP_ADMIN_PASSWORD"], `'"`),
 		adminEmail:       strings.TrimSpace(values["IDP_ADMIN_EMAIL"]),
+		mailURL:          mailURL,
+		mailToken:        mailToken,
 		values:           values,
 	}, nil
+}
+
+// mailServiceURL validates the PhotolibMail base URL. The API token travels in a header,
+// so plain HTTP is only accepted for a loopback address on the same machine.
+func mailServiceURL(raw string) (string, error) {
+	u, err := url.Parse(raw)
+	if err != nil || u.Hostname() == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" {
+		return "", errors.New("IDP_MAIL_URL must be the PhotolibMail base URL, e.g. http://127.0.0.1:8092")
+	}
+	host := strings.ToLower(u.Hostname())
+	loopback := host == "localhost"
+	if ip := net.ParseIP(host); ip != nil && ip.IsLoopback() {
+		loopback = true
+	}
+	if u.Scheme != "https" && !(u.Scheme == "http" && loopback) {
+		return "", errors.New("IDP_MAIL_URL must use HTTPS unless it points at a loopback address")
+	}
+	return strings.TrimRight(u.Scheme+"://"+u.Host+u.Path, "/"), nil
 }
 
 func httpsOrigin(value string) (string, error) {

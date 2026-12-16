@@ -16,3 +16,9 @@ export function hashAfterLogout(parsed, { preserveAuthorize = false } = {}) {
   }
   return '#login'
 }
+
+// The reset link arrives by e-mail as #reset-password?token=<43-char base64url token>.
+export function resetTokenFromQuery(query = '') {
+  const token = new URLSearchParams(query).get('token') || ''
+  return /^[A-Za-z0-9_-]{43}$/.test(token) ? token : ''
+}
