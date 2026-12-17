@@ -14,6 +14,7 @@ PhotolibIdp 是 PhotoLib 与 Deplyt 等配套服务的统一身份认证与访�
 
 ```sh
 npm --prefix frontend ci
+npm --prefix frontend test
 npm --prefix frontend run build
 go test -race ./...
 go vet ./...
@@ -52,9 +53,19 @@ curl -fsS http://127.0.0.1:8090/healthz
 
 ---
 
+## 密码请求保护与升级
+
+登录、首次修改初始密码、个人改密、注册申请和邮件重置密码确认这五个接口只接受加密请求。升级时先构建前端，再将其嵌入 Go 二进制一起发布。旧页面和直接提交明文 JSON 的客户端将收到 `400 INVALID_PASSWORD_REQUEST`，已打开的页面需要刷新。现有 bcrypt 密码哈希和应用 OAuth 接口保持兼容。
+
+- **浏览器要求**　通过与 `IDP_PUBLIC_URL` 一致的 HTTPS 地址访问，启用 Cookie 和 Web Crypto。加密失败时页面停止提交。服务返回一年期 HSTS，CSP 禁止浏览器原生表单提交。请确保代理不缓存挑战、页面或认证响应，日志不记录请求体、Cookie 和令牌。
+- **一次性挑战**　每次提交前，浏览器向 `POST /api/v1/auth/password-challenge` 申请临时公钥和随机挑战。挑战有效期 60 秒，与 HttpOnly 浏览器 Cookie 及申请时的会话绑定。私钥仅驻留在服务进程内存中，匹配的挑战在解密前即被消耗，服务重启后失效。挑战和提交请求必须到达同一实例。
+- **混合加密**　浏览器将表单按 1 KiB 分块填充，使用 RFC 9180 HPKE（P-384、HKDF-SHA384、AES-256-GCM）加密，绑定站点源、HTTP 方法、路径和挑战编号。请求体仅含 `challengeId` 与 `ciphertext`。HTTPS 仍负责认证站点、保护脚本和公钥的来源，以及保护 Cookie 和响应。
+- **前端构建**　Vite 插件将五种提交过程编译为本地字节码，每次构建随机分配指令编号、寄存器并调整独立指令的顺序。生产包不发布源码映射。虚拟机增加静态分析成本，无法阻止自动化浏览器运行原页面，也无法阻止控制浏览器的人在加密前读取输入。
+- **服务端限流**　每个 IP 的挑战额度上限为 60 次，每秒恢复 1 次。登录额度上限为每 IP 30 次、每账号 8 次，分别每 2 秒和 15 秒恢复 1 次。用户名与邮箱共用账号额度，成功登录也计入。超限返回 HTTP 429。额度按进程维护，共用出口 IP 的用户会共享 IP 额度。
+
 ## Nginx 反向代理配置示范
 
-将以下配置放入 PhotolibIdp 域名（如 `auth.example.com`）的 Nginx 配置中。OAuth 授权回调与令牌兑换接口建议关闭访问日志或避免记录敏感查询参数，同时透传 `X-Real-IP` 供注册申请接口按客户端真实 IP 限流：
+将以下配置放入 PhotolibIdp 域名（如 `auth.example.com`）的 Nginx 配置中。OAuth 授权回调与令牌兑换接口建议关闭访问日志或避免记录敏感查询参数。服务仅信任来自本机回环地址的代理传入的 `X-Real-IP`，同机 Nginx 需用客户端真实 IP 覆盖此头，以便为登录、挑战及注册等请求分别限流。
 
 ```nginx
 server {

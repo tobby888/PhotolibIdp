@@ -39,6 +39,11 @@ func newTestServer(t *testing.T) (*idpStore, http.Handler) {
 
 func requestJSON(t *testing.T, handler http.Handler, method, path string, body any, cookie *http.Cookie, headers map[string]string) (*httptest.ResponseRecorder, map[string]any) {
 	t.Helper()
+	return sendJSON(t, handler, method, path, body, headers, cookie)
+}
+
+func sendJSON(t *testing.T, handler http.Handler, method, path string, body any, headers map[string]string, cookies ...*http.Cookie) (*httptest.ResponseRecorder, map[string]any) {
+	t.Helper()
 	var reader *bytes.Reader
 	if body != nil {
 		raw, err := json.Marshal(body)
@@ -56,8 +61,10 @@ func requestJSON(t *testing.T, handler http.Handler, method, path string, body a
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
-	if cookie != nil {
-		req.AddCookie(cookie)
+	for _, cookie := range cookies {
+		if cookie != nil {
+			req.AddCookie(cookie)
+		}
 	}
 	for k, v := range headers {
 		req.Header.Set(k, v)
@@ -72,7 +79,7 @@ func requestJSON(t *testing.T, handler http.Handler, method, path string, body a
 func TestAdminLoginSloganAndAccountLifecycle(t *testing.T) {
 	_, handler := newTestServer(t)
 
-	rec, body := requestJSON(t, handler, http.MethodPost, "/api/v1/auth/login", map[string]string{
+	rec, body := requestPassword(t, handler, http.MethodPost, "/api/v1/auth/login", map[string]string{
 		"username": "admin",
 		"password": "AdminPass123",
 	}, nil, nil)
@@ -106,7 +113,7 @@ func TestAdminLoginSloganAndAccountLifecycle(t *testing.T) {
 	userID := createdUser["id"].(string)
 
 	// New user logs in and must change initial password first
-	rec, _ = requestJSON(t, handler, http.MethodPost, "/api/v1/auth/login", map[string]string{
+	rec, _ = requestPassword(t, handler, http.MethodPost, "/api/v1/auth/login", map[string]string{
 		"username": "photo1@example.test",
 		"password": initialPassword,
 	}, nil, nil)
@@ -115,7 +122,7 @@ func TestAdminLoginSloganAndAccountLifecycle(t *testing.T) {
 	}
 	memberCookie := rec.Result().Cookies()[0]
 
-	rec, _ = requestJSON(t, handler, http.MethodPut, "/api/v1/auth/initial-password", map[string]string{
+	rec, _ = requestPassword(t, handler, http.MethodPut, "/api/v1/auth/initial-password", map[string]string{
 		"initialPassword": initialPassword,
 		"newPassword":     "NewSecure123",
 	}, memberCookie, nil)
@@ -141,7 +148,7 @@ func TestAdminLoginSloganAndAccountLifecycle(t *testing.T) {
 func TestRegistrationCodeApplicationAndAppAccessOAuthFlow(t *testing.T) {
 	store, handler := newTestServer(t)
 
-	rec, _ := requestJSON(t, handler, http.MethodPost, "/api/v1/auth/login", map[string]string{
+	rec, _ := requestPassword(t, handler, http.MethodPost, "/api/v1/auth/login", map[string]string{
 		"username": "admin",
 		"password": "AdminPass123",
 	}, nil, nil)
@@ -186,7 +193,7 @@ func TestRegistrationCodeApplicationAndAppAccessOAuthFlow(t *testing.T) {
 
 	// 3. Student verifies their e-mail, then submits the application with a formatted code
 	emailToken := verifyRegistrationEmail(t, store, handler, regCode, "newmember@example.test")
-	rec, subBody := requestJSON(t, handler, http.MethodPost, "/api/v1/public/registrations", map[string]string{
+	rec, subBody := requestPassword(t, handler, http.MethodPost, "/api/v1/public/registrations", map[string]string{
 		"code":            regCode[:4] + "-" + regCode[4:],
 		"username":        "newmember",
 		"displayName":     "李新同",
@@ -201,7 +208,7 @@ func TestRegistrationCodeApplicationAndAppAccessOAuthFlow(t *testing.T) {
 	appID := subBody["data"].(map[string]any)["id"].(string)
 
 	// Before approval, login must fail
-	rec, _ = requestJSON(t, handler, http.MethodPost, "/api/v1/auth/login", map[string]string{
+	rec, _ = requestPassword(t, handler, http.MethodPost, "/api/v1/auth/login", map[string]string{
 		"username": "newmember",
 		"password": "MemberPass123",
 	}, nil, nil)
@@ -218,7 +225,7 @@ func TestRegistrationCodeApplicationAndAppAccessOAuthFlow(t *testing.T) {
 	}
 
 	// 5. Approved member logs in
-	rec, loginBody := requestJSON(t, handler, http.MethodPost, "/api/v1/auth/login", map[string]string{
+	rec, loginBody := requestPassword(t, handler, http.MethodPost, "/api/v1/auth/login", map[string]string{
 		"username": "newmember",
 		"password": "MemberPass123",
 	}, nil, nil)
@@ -320,7 +327,7 @@ func TestRegistrationCodeApplicationAndAppAccessOAuthFlow(t *testing.T) {
 func TestAppPermissionsAssignmentPropagationAndRevocation(t *testing.T) {
 	_, handler := newTestServer(t)
 
-	rec, _ := requestJSON(t, handler, http.MethodPost, "/api/v1/auth/login", map[string]string{
+	rec, _ := requestPassword(t, handler, http.MethodPost, "/api/v1/auth/login", map[string]string{
 		"username": "admin",
 		"password": "AdminPass123",
 	}, nil, nil)
@@ -344,12 +351,12 @@ func TestAppPermissionsAssignmentPropagationAndRevocation(t *testing.T) {
 	ministerID := userData["user"].(map[string]any)["id"].(string)
 
 	// Minister logs in and changes initial password
-	rec, _ = requestJSON(t, handler, http.MethodPost, "/api/v1/auth/login", map[string]string{
+	rec, _ = requestPassword(t, handler, http.MethodPost, "/api/v1/auth/login", map[string]string{
 		"username": "minister1",
 		"password": initialPwd,
 	}, nil, nil)
 	ministerCookie := rec.Result().Cookies()[0]
-	rec, _ = requestJSON(t, handler, http.MethodPut, "/api/v1/auth/initial-password", map[string]string{
+	rec, _ = requestPassword(t, handler, http.MethodPut, "/api/v1/auth/initial-password", map[string]string{
 		"initialPassword": initialPwd,
 		"newPassword":     "MinisterPass123",
 	}, ministerCookie, nil)
