@@ -107,7 +107,7 @@ func (s *idpStore) verifiedEmailTicketLocked(token, email string, now time.Time)
 	return key, nil
 }
 
-func (s *idpStore) handleSendRegistrationEmailCode(limiter *registrationRateLimiter) http.HandlerFunc {
+func (s *idpStore) handleSendRegistrationEmailCode(limiter *keyRateLimiter) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if !limiter.allow(clientAddress(r)) {
 			writeError(w, http.StatusTooManyRequests, "RATE_LIMITED", "操作过于频繁，请稍后再试")
@@ -213,7 +213,7 @@ func (s *idpStore) handleSendRegistrationEmailCode(limiter *registrationRateLimi
 	}
 }
 
-func (s *idpStore) handleVerifyRegistrationEmailCode(limiter *registrationRateLimiter) http.HandlerFunc {
+func (s *idpStore) handleVerifyRegistrationEmailCode(limiter *keyRateLimiter) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if !limiter.allow(clientAddress(r)) {
 			writeError(w, http.StatusTooManyRequests, "RATE_LIMITED", "操作过于频繁，请稍后再试")

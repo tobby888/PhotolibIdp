@@ -76,8 +76,8 @@ func newServerHandler(store *idpStore) (http.Handler, error) {
 	mux := http.NewServeMux()
 	limiter := newRegistrationRateLimiter()
 	// Endpoints that send e-mail get a separate, tighter per-IP budget (plus per-address limits).
-	mailLimiter := newIPRateLimiter(30*time.Second, 5)
-	verifyLimiter := newIPRateLimiter(5*time.Second, 10)
+	mailLimiter := newKeyRateLimiter(30*time.Second, 5)
+	verifyLimiter := newKeyRateLimiter(5*time.Second, 10)
 
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusNoContent)
@@ -102,6 +102,7 @@ func newServerHandler(store *idpStore) (http.Handler, error) {
 	mux.HandleFunc("PUT /api/v1/oauth/users/{id}/student-id", store.handleAppFillStudentID)
 
 	// Browser session authentication endpoints
+	mux.HandleFunc("POST /api/v1/auth/password-challenge", store.requireSameOrigin(store.handlePasswordChallenge))
 	mux.HandleFunc("POST /api/v1/auth/login", store.requireSameOrigin(store.handleLogin))
 	mux.HandleFunc("POST /api/v1/auth/logout", store.requireSameOrigin(store.handleLogout))
 	mux.HandleFunc("GET /api/v1/auth/me", store.requireAuth(false, store.handleMe))
@@ -196,8 +197,11 @@ func securityHeaders(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
 		w.Header().Set("Referrer-Policy", "no-referrer")
+		w.Header().Set("Strict-Transport-Security", "max-age=31536000")
 		w.Header().Set("X-Content-Type-Options", "nosniff")
-		w.Header().Set("Content-Security-Policy", "default-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
+		// All forms use fetch. Block native submissions (including a fallback GET
+		// with password fields in the query string) if a handler fails to run.
+		w.Header().Set("Content-Security-Policy", "default-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'")
 		next.ServeHTTP(w, r)
 	})
 }
@@ -231,8 +235,8 @@ func clientAddress(r *http.Request) string {
 	}
 	ip := net.ParseIP(host)
 	if ip != nil && ip.IsLoopback() {
-		if realIP := strings.TrimSpace(r.Header.Get("X-Real-IP")); realIP != "" {
-			return realIP
+		if realIP := net.ParseIP(strings.TrimSpace(r.Header.Get("X-Real-IP"))); realIP != nil {
+			return realIP.String()
 		}
 	}
 	return host

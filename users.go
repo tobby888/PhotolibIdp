@@ -16,9 +16,10 @@ import (
 )
 
 var (
-	usernamePattern = regexp.MustCompile(`^[A-Za-z0-9_.-]{3,64}$`)
-	wecomPattern    = regexp.MustCompile(`^[A-Za-z0-9_@.-]{0,64}$`)
-	emailPattern    = regexp.MustCompile(`^[^\s@]+@[^\s@]+\.[^\s@]+$`)
+	errLoginRateLimited = errors.New("登录尝试过于频繁，请稍后再试")
+	usernamePattern     = regexp.MustCompile(`^[A-Za-z0-9_.-]{3,64}$`)
+	wecomPattern        = regexp.MustCompile(`^[A-Za-z0-9_@.-]{0,64}$`)
+	emailPattern        = regexp.MustCompile(`^[^\s@]+@[^\s@]+\.[^\s@]+$`)
 )
 
 const passwordChars = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789"
@@ -166,6 +167,15 @@ func (s *idpStore) authenticate(identifier, password string) (userAccount, error
 	}
 	s.mu.Unlock()
 
+	// The username and e-mail of one account share a budget across IPs.
+	// Unknown identifiers also have a budget and still use the dummy hash.
+	key := sha256Hex(email)
+	if len(candidates) > 0 {
+		key = strconv.FormatInt(candidates[0].ID, 10)
+	}
+	if !s.passwords.account.allow(key) {
+		return userAccount{}, errLoginRateLimited
+	}
 	if len(candidates) == 0 {
 		_ = bcrypt.CompareHashAndPassword([]byte(dummyBcryptHash), []byte(password))
 		return userAccount{}, errors.New("账号、邮箱或密码错误")
@@ -254,15 +264,26 @@ func (s *idpStore) handleUpdateSettings(w http.ResponseWriter, r *http.Request, 
 }
 
 func (s *idpStore) handleLogin(w http.ResponseWriter, r *http.Request) {
+	if !s.passwords.loginIP.allow(clientAddress(r)) {
+		writeError(w, http.StatusTooManyRequests, "RATE_LIMITED", errLoginRateLimited.Error())
+		return
+	}
 	var req struct {
 		Username string `json:"username"`
 		Password string `json:"password"`
 	}
-	if err := readJSON(w, r, &req); err != nil || strings.TrimSpace(req.Username) == "" || req.Password == "" {
+	if !s.readPasswordRequest(w, r, &req) {
+		return
+	}
+	if strings.TrimSpace(req.Username) == "" || req.Password == "" {
 		writeError(w, http.StatusBadRequest, "VALIDATION_ERROR", "请输入账号或邮箱以及密码")
 		return
 	}
 	user, err := s.authenticate(req.Username, req.Password)
+	if errors.Is(err, errLoginRateLimited) {
+		writeError(w, http.StatusTooManyRequests, "RATE_LIMITED", err.Error())
+		return
+	}
 	if err != nil {
 		writeError(w, http.StatusUnauthorized, "UNAUTHORIZED", err.Error())
 		return
@@ -312,8 +333,7 @@ func (s *idpStore) handleInitialPassword(w http.ResponseWriter, r *http.Request,
 		InitialPassword string `json:"initialPassword"`
 		NewPassword     string `json:"newPassword"`
 	}
-	if err := readJSON(w, r, &req); err != nil {
-		writeError(w, http.StatusBadRequest, "VALIDATION_ERROR", "请求内容无法解析")
+	if !s.readPasswordRequest(w, r, &req) {
 		return
 	}
 	if !validPassword(req.NewPassword) {
@@ -354,8 +374,7 @@ func (s *idpStore) handleChangePassword(w http.ResponseWriter, r *http.Request, 
 		OldPassword string `json:"oldPassword"`
 		NewPassword string `json:"newPassword"`
 	}
-	if err := readJSON(w, r, &req); err != nil {
-		writeError(w, http.StatusBadRequest, "VALIDATION_ERROR", "请求内容无法解析")
+	if !s.readPasswordRequest(w, r, &req) {
 		return
 	}
 	if !validPassword(req.NewPassword) {

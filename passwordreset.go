@@ -88,7 +88,7 @@ func (s *idpStore) resetTokenLocked(raw string, now time.Time) (string, userAcco
 	return key, user, true
 }
 
-func (s *idpStore) handleRequestPasswordReset(limiter *registrationRateLimiter) http.HandlerFunc {
+func (s *idpStore) handleRequestPasswordReset(limiter *keyRateLimiter) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if !limiter.allow(clientAddress(r)) {
 			writeError(w, http.StatusTooManyRequests, "RATE_LIMITED", "操作过于频繁，请稍后再试")
@@ -193,8 +193,7 @@ func (s *idpStore) handleConfirmPasswordReset(w http.ResponseWriter, r *http.Req
 		NewPassword     string `json:"newPassword"`
 		ConfirmPassword string `json:"confirmPassword"`
 	}
-	if err := readJSON(w, r, &req); err != nil {
-		writeError(w, http.StatusBadRequest, "VALIDATION_ERROR", "请求内容无法解析")
+	if !s.readPasswordRequest(w, r, &req) {
 		return
 	}
 	if req.NewPassword != req.ConfirmPassword {

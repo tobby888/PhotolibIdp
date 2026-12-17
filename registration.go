@@ -21,11 +21,12 @@ const (
 	maxReviewBatch           = 200
 )
 
-type registrationRateLimiter struct {
-	mu       sync.Mutex
-	every    time.Duration
-	burst    int
-	visitors map[string]*visitorLimiter
+type keyRateLimiter struct {
+	mu        sync.Mutex
+	every     time.Duration
+	burst     int
+	visitors  map[string]*visitorLimiter
+	nextPrune time.Time
 }
 
 type visitorLimiter struct {
@@ -33,31 +34,34 @@ type visitorLimiter struct {
 	lastSeen time.Time
 }
 
-func newRegistrationRateLimiter() *registrationRateLimiter {
-	return newIPRateLimiter(10*time.Second, 6)
+func newRegistrationRateLimiter() *keyRateLimiter {
+	return newKeyRateLimiter(10*time.Second, 6)
 }
 
-// newIPRateLimiter allows burst requests per client IP, refilled one every interval.
-func newIPRateLimiter(every time.Duration, burst int) *registrationRateLimiter {
-	return &registrationRateLimiter{every: every, burst: burst, visitors: make(map[string]*visitorLimiter)}
+// Each key (client IP or account) has a burst budget refilled once per interval.
+func newKeyRateLimiter(every time.Duration, burst int) *keyRateLimiter {
+	return &keyRateLimiter{every: every, burst: burst, visitors: make(map[string]*visitorLimiter)}
 }
 
-func (l *registrationRateLimiter) allow(ip string) bool {
-	if ip == "" {
-		ip = "unknown"
+func (l *keyRateLimiter) allow(key string) bool {
+	if key == "" {
+		key = "unknown"
 	}
 	now := time.Now()
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	for k, v := range l.visitors {
-		if now.Sub(v.lastSeen) > 30*time.Minute {
-			delete(l.visitors, k)
+	if !now.Before(l.nextPrune) {
+		for k, v := range l.visitors {
+			if now.Sub(v.lastSeen) >= l.every*time.Duration(l.burst) {
+				delete(l.visitors, k)
+			}
 		}
+		l.nextPrune = now.Add(time.Minute)
 	}
-	v, ok := l.visitors[ip]
+	v, ok := l.visitors[key]
 	if !ok {
 		v = &visitorLimiter{limiter: rate.NewLimiter(rate.Every(l.every), l.burst)}
-		l.visitors[ip] = v
+		l.visitors[key] = v
 	}
 	v.lastSeen = now
 	return v.limiter.Allow()
@@ -438,7 +442,7 @@ func (s *idpStore) handleDeleteCode(w http.ResponseWriter, r *http.Request, _ us
 	writeOK(w, nil)
 }
 
-func (s *idpStore) handlePublicRegister(limiter *registrationRateLimiter) http.HandlerFunc {
+func (s *idpStore) handlePublicRegister(limiter *keyRateLimiter) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if !limiter.allow(clientAddress(r)) {
 			writeError(w, http.StatusTooManyRequests, "RATE_LIMITED", "提交过于频繁，请稍后再试")
@@ -455,8 +459,7 @@ func (s *idpStore) handlePublicRegister(limiter *registrationRateLimiter) http.H
 			// (see emailverify.go); it is issued by POST /api/v1/public/registrations/email-code/verify.
 			EmailToken string `json:"emailToken"`
 		}
-		if err := readJSON(w, r, &req); err != nil {
-			writeError(w, http.StatusBadRequest, "VALIDATION_ERROR", "请求内容无法解析")
+		if !s.readPasswordRequest(w, r, &req) {
 			return
 		}
 		if req.Password != req.ConfirmPassword {

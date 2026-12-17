@@ -2,6 +2,7 @@
   import { onDestroy } from 'svelte'
   import PasswordInput from './PasswordInput.svelte'
   import { api } from './api.js'
+  import { passwordRequest } from './passwordRequest.js'
 
   let { mailEnabled = true } = $props()
 
@@ -103,18 +104,7 @@
     }
     busy = true
     try {
-      submitted = await api('/api/v1/public/registrations', {
-        method: 'POST',
-        body: {
-          code: regCode,
-          username: data.username,
-          displayName: data.displayName,
-          email,
-          password: data.password,
-          confirmPassword: data.confirmPassword,
-          emailToken,
-        },
-      })
+      submitted = await passwordRequest('register', { ...data, code: regCode, email, emailToken })
       form.reset()
       regCode = email = emailCode = codeSentTo = verifiedEmail = emailToken = ''
     } catch (err) {

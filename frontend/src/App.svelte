@@ -9,6 +9,7 @@
   import StudentIdImport from './StudentIdImport.svelte'
   import Users from './Users.svelte'
   import { api } from './api.js'
+  import { passwordRequest } from './passwordRequest.js'
   import ResetPassword from './ResetPassword.svelte'
   import { hashAfterLogout, parseHash, resetTokenFromQuery } from './routing.js'
 
@@ -125,10 +126,7 @@
     busy = true
     error = ''
     try {
-      await api('/api/v1/auth/login', {
-        method: 'POST',
-        body: { username: data.username, password: data.password },
-      })
+      await passwordRequest('login', data)
       await loadSession()
     } catch (err) {
       error = err.message
@@ -148,10 +146,7 @@
     busy = true
     error = ''
     try {
-      user = await api('/api/v1/auth/initial-password', {
-        method: 'PUT',
-        body: { initialPassword: data.initialPassword, newPassword: data.newPassword },
-      })
+      user = await passwordRequest('initial', data)
       if (parsed.route === 'authorize') {
         await inspectOAuth()
       }
@@ -219,10 +214,7 @@
     error = ''
     feedback = ''
     try {
-      await api('/api/v1/auth/password', {
-        method: 'PUT',
-        body: { oldPassword: data.oldPassword, newPassword: data.newPassword },
-      })
+      await passwordRequest('change', data)
       form.reset()
       feedback = '密码已更新'
     } catch (err) {

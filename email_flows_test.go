@@ -60,7 +60,7 @@ func shiftClock(store *idpStore, d time.Duration) {
 
 func adminSession(t *testing.T, handler http.Handler) *http.Cookie {
 	t.Helper()
-	rec, _ := requestJSON(t, handler, http.MethodPost, "/api/v1/auth/login", map[string]string{
+	rec, _ := requestPassword(t, handler, http.MethodPost, "/api/v1/auth/login", map[string]string{
 		"username": "admin", "password": "AdminPass123",
 	}, nil, nil)
 	if rec.Code != http.StatusOK {
@@ -114,14 +114,14 @@ func createMember(t *testing.T, handler http.Handler, admin *http.Cookie, userna
 	}
 	data := body["data"].(map[string]any)
 	initial := data["initialPassword"].(string)
-	rec, _ = requestJSON(t, handler, http.MethodPost, "/api/v1/auth/login", map[string]string{
+	rec, _ = requestPassword(t, handler, http.MethodPost, "/api/v1/auth/login", map[string]string{
 		"username": username, "password": initial,
 	}, nil, nil)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("member login failed: %d %s", rec.Code, rec.Body.String())
 	}
 	cookie := rec.Result().Cookies()[0]
-	rec, _ = requestJSON(t, handler, http.MethodPut, "/api/v1/auth/initial-password", map[string]string{
+	rec, _ = requestPassword(t, handler, http.MethodPut, "/api/v1/auth/initial-password", map[string]string{
 		"initialPassword": initial, "newPassword": "MemberPass123",
 	}, cookie, nil)
 	if rec.Code != http.StatusOK {
@@ -142,7 +142,7 @@ func resetTokenFromMail(t *testing.T, mail outgoingMail) string {
 
 func login(t *testing.T, handler http.Handler, username, password string) int {
 	t.Helper()
-	rec, _ := requestJSON(t, handler, http.MethodPost, "/api/v1/auth/login", map[string]string{
+	rec, _ := requestPassword(t, handler, http.MethodPost, "/api/v1/auth/login", map[string]string{
 		"username": username, "password": password,
 	}, nil, nil)
 	return rec.Code
@@ -163,7 +163,7 @@ func TestRegistrationRequiresVerifiedEmail(t *testing.T) {
 	}
 
 	// Submitting without verifying the e-mail is refused.
-	rec, body := requestJSON(t, handler, http.MethodPost, "/api/v1/public/registrations", application, nil, nil)
+	rec, body := requestPassword(t, handler, http.MethodPost, "/api/v1/public/registrations", application, nil, nil)
 	if rec.Code != http.StatusBadRequest || body["code"] != "EMAIL_NOT_VERIFIED" {
 		t.Fatalf("expected EMAIL_NOT_VERIFIED, got %d %s", rec.Code, rec.Body.String())
 	}
@@ -236,19 +236,19 @@ func TestRegistrationRequiresVerifiedEmail(t *testing.T) {
 	// The ticket only vouches for the verified address.
 	application["emailToken"] = emailToken
 	application["email"] = "other@example.test"
-	rec, body = requestJSON(t, handler, http.MethodPost, "/api/v1/public/registrations", application, nil, nil)
+	rec, body = requestPassword(t, handler, http.MethodPost, "/api/v1/public/registrations", application, nil, nil)
 	if rec.Code != http.StatusBadRequest || body["code"] != "EMAIL_NOT_VERIFIED" {
 		t.Fatalf("expected mismatched e-mail to be refused, got %d %s", rec.Code, rec.Body.String())
 	}
 	application["email"] = "fresh@example.test"
-	rec, _ = requestJSON(t, handler, http.MethodPost, "/api/v1/public/registrations", application, nil, nil)
+	rec, _ = requestPassword(t, handler, http.MethodPost, "/api/v1/public/registrations", application, nil, nil)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("registration with verified e-mail failed: %d %s", rec.Code, rec.Body.String())
 	}
 
 	// The ticket is spent by the application.
 	application["username"] = "fresh2"
-	rec, body = requestJSON(t, handler, http.MethodPost, "/api/v1/public/registrations", application, nil, nil)
+	rec, body = requestPassword(t, handler, http.MethodPost, "/api/v1/public/registrations", application, nil, nil)
 	if rec.Code == http.StatusOK {
 		t.Fatalf("e-mail ticket must not be reusable: %s", rec.Body.String())
 	}
@@ -314,7 +314,7 @@ func TestPasswordResetByEmail(t *testing.T) {
 	mailer := testMailer(store)
 	admin := adminSession(t, handler)
 	_, password := createMember(t, handler, admin, "member1", "member1@example.test")
-	rec, _ := requestJSON(t, handler, http.MethodPost, "/api/v1/auth/login", map[string]string{
+	rec, _ := requestPassword(t, handler, http.MethodPost, "/api/v1/auth/login", map[string]string{
 		"username": "member1", "password": password,
 	}, nil, nil)
 	memberSession := rec.Result().Cookies()[0]
@@ -360,7 +360,7 @@ func TestPasswordResetByEmail(t *testing.T) {
 	}
 
 	confirm := func(newPassword, confirmPassword string) (*httptest.ResponseRecorder, map[string]any) {
-		return requestJSON(t, handler, http.MethodPost, "/api/v1/public/password-resets/confirm", map[string]string{
+		return requestPassword(t, handler, http.MethodPost, "/api/v1/public/password-resets/confirm", map[string]string{
 			"token": token, "newPassword": newPassword, "confirmPassword": confirmPassword,
 		}, nil, nil)
 	}
@@ -426,7 +426,7 @@ func TestPasswordResetLinkInvalidatedAndAdminTemporaryPasswordUnchanged(t *testi
 	if inspect(token) != http.StatusBadRequest {
 		t.Fatal("reset link must die once the password is changed elsewhere")
 	}
-	rec, body = requestJSON(t, handler, http.MethodPost, "/api/v1/auth/login", map[string]string{
+	rec, body = requestPassword(t, handler, http.MethodPost, "/api/v1/auth/login", map[string]string{
 		"username": "member2", "password": temporary,
 	}, nil, nil)
 	if rec.Code != http.StatusOK || body["data"].(map[string]any)["mustChangePassword"] != true {

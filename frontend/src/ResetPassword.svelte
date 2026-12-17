@@ -2,6 +2,7 @@
   import { onMount } from 'svelte'
   import PasswordInput from './PasswordInput.svelte'
   import { api } from './api.js'
+  import { passwordRequest } from './passwordRequest.js'
 
   let { token = '', onCompleted = () => {} } = $props()
 
@@ -37,10 +38,7 @@
     }
     busy = true
     try {
-      const res = await api('/api/v1/public/password-resets/confirm', {
-        method: 'POST',
-        body: { token, newPassword: data.newPassword, confirmPassword: data.confirmPassword },
-      })
+      const res = await passwordRequest('reset', { ...data, token })
       done = res.username
       onCompleted()
     } catch (err) {
