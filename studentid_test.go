@@ -309,9 +309,9 @@ func TestStudentIDClaimIsReleasedPerClient(t *testing.T) {
 
 func createUser(t *testing.T, handler http.Handler, cookie *http.Cookie, username, displayName, studentID string) (*httptest.ResponseRecorder, map[string]any) {
 	t.Helper()
-	return requestJSON(t, handler, http.MethodPost, "/api/v1/users", map[string]any{
+	return requestTemporaryPassword(t, handler, http.MethodPost, "/api/v1/users", map[string]any{
 		"username": username, "displayName": displayName, "studentId": studentID,
-	}, cookie, nil)
+	}, cookie)
 }
 
 func userData(body map[string]any) map[string]any {

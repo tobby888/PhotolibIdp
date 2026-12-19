@@ -265,6 +265,7 @@ type idpStore struct {
 	accessTokens  map[string]issuedToken
 	refreshTokens map[string]issuedToken
 	passwords     *passwordProtection
+	risk          *loginRisk
 	// In-memory e-mail flows (see emailverify.go and passwordreset.go). Keys of emailTickets
 	// and resetTokens are SHA-256 hashes of the tokens handed to the browser.
 	emailCodes   map[string]emailVerification
@@ -293,6 +294,7 @@ func openStore(cfg config) (*idpStore, error) {
 		accessTokens:  make(map[string]issuedToken),
 		refreshTokens: make(map[string]issuedToken),
 		passwords:     newPasswordProtection(),
+		risk:          newLoginRisk(),
 		emailCodes:    make(map[string]emailVerification),
 		emailTickets:  make(map[string]emailTicket),
 		resetTokens:   make(map[string]passwordResetToken),

@@ -104,9 +104,9 @@ func verifyRegistrationEmail(t *testing.T, store *idpStore, handler http.Handler
 
 func createMember(t *testing.T, handler http.Handler, admin *http.Cookie, username, email string) (id, password string) {
 	t.Helper()
-	rec, body := requestJSON(t, handler, http.MethodPost, "/api/v1/users", map[string]any{
+	rec, body := requestTemporaryPassword(t, handler, http.MethodPost, "/api/v1/users", map[string]any{
 		"username": username, "displayName": "成员" + username, "email": email,
-	}, admin, nil)
+	}, admin)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("create user failed: %d %s", rec.Code, rec.Body.String())
 	}
@@ -117,9 +117,9 @@ func createMember(t *testing.T, handler http.Handler, admin *http.Cookie, userna
 		t.Fatalf("member login failed: %d %s", rec.Code, rec.Body.String())
 	}
 	cookie := rec.Result().Cookies()[0]
-	rec, _ = requestPassword(t, handler, http.MethodPut, "/api/v1/auth/initial-password", map[string]string{
+	rec, _ = requestVerified(t, handler, http.MethodPut, "/api/v1/auth/initial-password", "initial", map[string]any{
 		"initialPassword": initial, "newPassword": "MemberPass123",
-	}, cookie, nil)
+	}, cookie)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("change initial password failed: %d %s", rec.Code, rec.Body.String())
 	}
@@ -313,9 +313,9 @@ func TestPasswordResetByEmail(t *testing.T) {
 
 	requestReset := func(identifier string) map[string]any {
 		t.Helper()
-		rec, body := requestJSON(t, handler, http.MethodPost, "/api/v1/public/password-resets", map[string]string{
+		rec, body := requestVerified(t, handler, http.MethodPost, "/api/v1/public/password-resets", "reset-request", map[string]any{
 			"identifier": identifier,
-		}, nil, nil)
+		}, nil)
 		if rec.Code != http.StatusOK {
 			t.Fatalf("reset request for %q failed: %d %s", identifier, rec.Code, rec.Body.String())
 		}
@@ -346,15 +346,15 @@ func TestPasswordResetByEmail(t *testing.T) {
 		t.Fatalf("expected the resend interval to suppress a second mail, got %d", mailer.count())
 	}
 
-	rec, body := requestJSON(t, handler, http.MethodPost, "/api/v1/public/password-resets/inspect", map[string]string{"token": token}, nil, nil)
+	rec, body := requestPassword(t, handler, http.MethodPost, "/api/v1/public/password-resets/inspect", map[string]string{"token": token}, nil, nil)
 	if rec.Code != http.StatusOK || body["data"].(map[string]any)["username"] != "member1" {
 		t.Fatalf("inspect failed: %d %s", rec.Code, rec.Body.String())
 	}
 
 	confirm := func(newPassword, confirmPassword string) (*httptest.ResponseRecorder, map[string]any) {
-		return requestPassword(t, handler, http.MethodPost, "/api/v1/public/password-resets/confirm", map[string]string{
+		return requestVerified(t, handler, http.MethodPost, "/api/v1/public/password-resets/confirm", "reset", map[string]any{
 			"token": token, "newPassword": newPassword, "confirmPassword": confirmPassword,
-		}, nil, nil)
+		}, nil)
 	}
 	if rec, body := confirm("BrandNew12345", "BrandNew12346"); rec.Code != http.StatusBadRequest || !strings.Contains(body["message"].(string), "不一致") {
 		t.Fatalf("expected mismatched confirmation to be refused, got %d %s", rec.Code, rec.Body.String())
@@ -389,11 +389,11 @@ func TestPasswordResetLinkInvalidatedAndAdminTemporaryPasswordUnchanged(t *testi
 	admin := adminSession(t, handler)
 	memberID, _ := createMember(t, handler, admin, "member2", "member2@example.test")
 	inspect := func(token string) int {
-		rec, _ := requestJSON(t, handler, http.MethodPost, "/api/v1/public/password-resets/inspect", map[string]string{"token": token}, nil, nil)
+		rec, _ := requestPassword(t, handler, http.MethodPost, "/api/v1/public/password-resets/inspect", map[string]string{"token": token}, nil, nil)
 		return rec.Code
 	}
 	requestReset := func(identifier string) {
-		rec, _ := requestJSON(t, handler, http.MethodPost, "/api/v1/public/password-resets", map[string]string{"identifier": identifier}, nil, nil)
+		rec, _ := requestVerified(t, handler, http.MethodPost, "/api/v1/public/password-resets", "reset-request", map[string]any{"identifier": identifier}, nil)
 		if rec.Code != http.StatusOK {
 			t.Fatalf("reset request failed: %d", rec.Code)
 		}
@@ -407,7 +407,7 @@ func TestPasswordResetLinkInvalidatedAndAdminTemporaryPasswordUnchanged(t *testi
 
 	// The administrator's temporary-password reset still works exactly as before: it returns a
 	// one-time password, forces a change at next login, sends no e-mail, and kills the link.
-	rec, body := requestJSON(t, handler, http.MethodPut, "/api/v1/users/"+memberID+"/password", nil, admin, nil)
+	rec, body := requestTemporaryPassword(t, handler, http.MethodPut, "/api/v1/users/"+memberID+"/password", map[string]any{}, admin)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("admin reset failed: %d %s", rec.Code, rec.Body.String())
 	}
@@ -459,7 +459,7 @@ func TestEmailFlowsWithoutMailService(t *testing.T) {
 	if rec.Code != http.StatusServiceUnavailable {
 		t.Fatalf("expected 503 without mail service, got %d", rec.Code)
 	}
-	rec, _ = requestJSON(t, handler, http.MethodPost, "/api/v1/public/password-resets", map[string]string{
+	rec, _ = requestPassword(t, handler, http.MethodPost, "/api/v1/public/password-resets", map[string]string{
 		"identifier": "admin",
 	}, nil, nil)
 	if rec.Code != http.StatusServiceUnavailable {

@@ -1,26 +1,27 @@
 <script>
-  import { api } from './api.js'
+  import AltchaVerification from './AltchaVerification.svelte'
+  import { passwordRequest } from './passwordRequest.js'
 
   let { mailEnabled = true } = $props()
 
   let busy = $state(false)
   let error = $state('')
   let sentMessage = $state('')
+  let verification = $state()
+  let verified = $state(false)
 
   async function submit(event) {
     event.preventDefault()
-    if (busy) return
+    if (busy || !verified) return
     const data = Object.fromEntries(new FormData(event.currentTarget))
     busy = true
     error = ''
     try {
-      const res = await api('/api/v1/public/password-resets', {
-        method: 'POST',
-        body: { identifier: data.identifier },
-      })
+      const res = await passwordRequest('requestReset', data)
       sentMessage = res.message
     } catch (err) {
       error = err.message
+      verification?.reset()
     } finally {
       busy = false
     }
@@ -43,8 +44,9 @@
   {#if error}<p class="notice danger" role="alert">{error}</p>{/if}
   <form class="form-stack" onsubmit={submit}>
     <label>账号或邮箱 <input name="identifier" required maxlength="255" autocomplete="username" placeholder="请输入登录账号或邮箱" /></label>
+    <AltchaVerification purpose="reset-request" bind:this={verification} bind:verified />
     <div class="login-actions">
-      <button type="submit" class="button primary" disabled={busy}>{busy ? '提交中…' : '发送重置链接'}</button>
+      <button type="submit" class="button primary" disabled={busy || !verified}>{busy ? '提交中…' : '发送重置链接'}</button>
       <a class="button" href="#login">返回登录</a>
     </div>
   </form>

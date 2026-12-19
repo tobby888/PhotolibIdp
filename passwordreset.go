@@ -17,7 +17,7 @@ import (
 // A matching enabled account with an e-mail on file receives a one-time link valid for
 // passwordResetTTL. The link is bound to the password hash and e-mail at issue time, so it
 // dies as soon as the password is changed by any route (including an administrator's
-// temporary-password reset, which is unchanged) or the e-mail is changed.
+// temporary-password reset) or the e-mail is changed.
 const (
 	passwordResetTTL            = 30 * time.Minute
 	passwordResetResendInterval = 60 * time.Second
@@ -95,10 +95,10 @@ func (s *idpStore) handleRequestPasswordReset(limiter *keyRateLimiter) http.Hand
 			return
 		}
 		var req struct {
+			verificationFields
 			Identifier string `json:"identifier"`
 		}
-		if err := readJSON(w, r, &req); err != nil {
-			writeError(w, http.StatusBadRequest, "VALIDATION_ERROR", "请求内容无法解析")
+		if !s.readPasswordRequest(w, r, &req) {
 			return
 		}
 		identifier := strings.TrimSpace(req.Identifier)
@@ -108,6 +108,9 @@ func (s *idpStore) handleRequestPasswordReset(limiter *keyRateLimiter) http.Hand
 		}
 		if s.mailer == nil {
 			writeError(w, http.StatusServiceUnavailable, "MAIL_NOT_CONFIGURED", "认证中心尚未接入邮件服务，暂时无法通过邮箱找回密码，请联系管理员重置")
+			return
+		}
+		if !s.requireAltcha(w, r, "reset-request", req.verificationFields) {
 			return
 		}
 
@@ -169,8 +172,7 @@ func (s *idpStore) handleInspectPasswordReset(w http.ResponseWriter, r *http.Req
 	var req struct {
 		Token string `json:"token"`
 	}
-	if err := readJSON(w, r, &req); err != nil {
-		writeError(w, http.StatusBadRequest, "VALIDATION_ERROR", "请求内容无法解析")
+	if !s.readPasswordRequest(w, r, &req) {
 		return
 	}
 	s.mu.Lock()
@@ -189,11 +191,12 @@ func (s *idpStore) handleInspectPasswordReset(w http.ResponseWriter, r *http.Req
 
 func (s *idpStore) handleConfirmPasswordReset(w http.ResponseWriter, r *http.Request) {
 	var req struct {
+		verificationFields
 		Token           string `json:"token"`
 		NewPassword     string `json:"newPassword"`
 		ConfirmPassword string `json:"confirmPassword"`
 	}
-	if !s.readPasswordRequest(w, r, &req) {
+	if !s.readPasswordRequest(w, r, &req) || !s.requireAltcha(w, r, "reset", req.verificationFields) {
 		return
 	}
 	if req.NewPassword != req.ConfirmPassword {
@@ -220,25 +223,14 @@ func (s *idpStore) handleConfirmPasswordReset(w http.ResponseWriter, r *http.Req
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	// Re-resolve under the lock: the token may have been spent or invalidated while hashing.
-	key, user, ok := s.resetTokenLocked(req.Token, s.now())
+	_, user, ok := s.resetTokenLocked(req.Token, s.now())
 	if !ok {
 		writeError(w, http.StatusBadRequest, "INVALID_RESET_TOKEN", passwordResetInvalidMessage)
 		return
 	}
-	previous := user
-	user.PasswordHash = string(hash)
-	user.MustChangePassword = false
-	user.Version++
-	user.UpdatedAt = s.now()
-	s.state.Users[user.ID] = user
-	if err := s.persistLocked(); err != nil {
-		s.state.Users[user.ID] = previous
+	if _, err := s.replacePasswordLocked(user, hash, false); err != nil {
 		writeError(w, http.StatusInternalServerError, "INTERNAL_ERROR", "无法保存新密码")
 		return
 	}
-	delete(s.resetTokens, key)
-	s.dropPasswordResetsLocked(user.ID)
-	// Whoever knew the old password is signed out everywhere: browser sessions and app tokens.
-	s.revokeUserSessionsLocked(user.ID)
 	writeOK(w, map[string]string{"username": user.Username})
 }

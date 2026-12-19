@@ -1,5 +1,6 @@
 <script>
   import { onMount } from 'svelte'
+  import AltchaVerification from './AltchaVerification.svelte'
   import Applications from './Applications.svelte'
   import ForgotPassword from './ForgotPassword.svelte'
   import LoginForm from './LoginForm.svelte'
@@ -50,6 +51,8 @@
   let sloganInput = $state('统一身份认证与访问准入中心')
   let loading = $state(true)
   let busy = $state(false)
+  let initialVerification = $state()
+  let initialVerified = $state(false)
   let error = $state('')
   let feedback = $state('')
   let mailEnabled = $state(true)
@@ -136,7 +139,7 @@
 
   async function submitInitialPassword(event) {
     event.preventDefault()
-    if (busy) return
+    if (busy || !initialVerified) return
     const data = Object.fromEntries(new FormData(event.currentTarget))
     if (data.newPassword !== data.confirmPassword) {
       error = '两次输入的新密码不一致'
@@ -151,6 +154,7 @@
       }
     } catch (err) {
       error = err.message
+      initialVerification?.reset()
     } finally {
       busy = false
     }
@@ -312,8 +316,9 @@
         <PasswordInput label="初始密码" name="initialPassword" required autocomplete="current-password" />
         <PasswordInput label="新密码" name="newPassword" required minlength="10" maxlength="72" placeholder="至少 10 位，包含字母和数字" autocomplete="new-password" />
         <PasswordInput label="确认新密码" name="confirmPassword" required minlength="10" maxlength="72" autocomplete="new-password" />
+        <AltchaVerification purpose="initial" bind:this={initialVerification} bind:verified={initialVerified} />
         <div class="login-actions">
-          <button type="submit" class="button primary" disabled={busy}>保存新密码并继续</button>
+          <button type="submit" class="button primary" disabled={busy || !initialVerified}>保存新密码并继续</button>
           <button type="button" class="button" disabled={busy} onclick={switchAccount}>退出登录</button>
         </div>
       </form>

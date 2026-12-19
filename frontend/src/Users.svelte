@@ -1,6 +1,8 @@
 <script>
-  import { onMount } from 'svelte'
+  import { onMount, tick } from 'svelte'
+  import AltchaVerification from './AltchaVerification.svelte'
   import { api, date } from './api.js'
+  import { passwordRequest } from './passwordRequest.js'
 
   let { currentUser, onExpired } = $props()
   let users = $state([])
@@ -12,8 +14,14 @@
   let busy = $state(false)
 
   let createDialog
+  let passwordDialog
   let editDialog
   let editing = $state(null)
+  let resetDialog
+  let resetTarget = $state(null)
+  let resetError = $state('')
+  let verification = $state()
+  let verified = $state(false)
 
   async function reload() {
     loading = true
@@ -31,6 +39,22 @@
 
   onMount(() => { void reload() })
 
+  async function showPassword(user, password) {
+    createdPassword = { user, password }
+    await tick()
+    passwordDialog.showModal()
+  }
+
+  function acknowledgePassword() {
+    const ownAccount = createdPassword.user.id === currentUser.id
+    passwordDialog.close()
+    createdPassword = null
+    // Resetting our own password already revoked the session. A reload
+    // before the administrator saves the password would lose it.
+    if (ownAccount) onExpired()
+    else void reload()
+  }
+
   async function createUser(event) {
     event.preventDefault()
     if (busy) return
@@ -39,22 +63,10 @@
     busy = true
     error = ''
     try {
-      const result = await api('/api/v1/users', {
-        method: 'POST',
-        body: {
-          username: data.username,
-          displayName: data.displayName,
-          email: data.email || '',
-          phone: data.phone || '',
-          wecomUserid: data.wecomUserid || '',
-          studentId: data.studentId || '',
-          admin: data.admin === 'on',
-        },
-      })
+      const result = await passwordRequest('createUser', { ...data, admin: data.admin === 'on' })
       form.reset()
       createDialog.close()
-      createdPassword = { username: result.user.username, displayName: result.user.displayName, password: result.initialPassword }
-      await reload()
+      await showPassword(result.user, result.initialPassword)
     } catch (err) {
       if (err.status === 401) onExpired()
       else error = err.message
@@ -117,17 +129,28 @@
     }
   }
 
-  async function resetPassword(user) {
-    if (busy || !confirm(`确定重置 ${user.displayName} (@${user.username}) 的登录密码吗？`)) return
+  async function openReset(user) {
+    resetTarget = user
+    resetError = ''
+    await tick()
+    resetDialog.showModal()
+  }
+
+  async function resetPassword(event) {
+    event.preventDefault()
+    if (busy || !resetTarget || !verified) return
+    const user = resetTarget
+    const altcha = new FormData(event.currentTarget).get('altcha')
     busy = true
-    error = ''
+    resetError = ''
     try {
-      const res = await api(`/api/v1/users/${user.id}/password`, { method: 'PUT' })
-      createdPassword = { username: user.username, displayName: user.displayName, password: res.initialPassword }
-      await reload()
+      const res = await passwordRequest('adminReset', { id: user.id, altcha })
+      resetDialog.close()
+      await showPassword(user, res.initialPassword)
     } catch (err) {
       if (err.status === 401) onExpired()
-      else error = err.message
+      else resetError = err.message
+      verification?.reset()
     } finally {
       busy = false
     }
@@ -152,13 +175,22 @@
 
 {#if error}<p class="notice danger" role="alert">{error}</p>{/if}
 {#if feedback}<p class="notice success" role="status">{feedback}</p>{/if}
-{#if createdPassword}
-  <div class="secret-box" role="status">
-    <strong>账号 {createdPassword.displayName} (@{createdPassword.username}) 的一次性初始密码：</strong>
-    <p><code>{createdPassword.password}</code>（请通过安全渠道交给用户，首次登录后须强制修改密码）</p>
-    <button class="button compact" onclick={() => createdPassword = null}>我已保存</button>
-  </div>
-{/if}
+<dialog bind:this={passwordDialog} aria-labelledby="password-title" oncancel={event => event.preventDefault()}>
+  {#if createdPassword}
+    <h2 id="password-title">{createdPassword.user.displayName}（@{createdPassword.user.username}）的一次性初始密码</h2>
+    <div class="secret-box">
+      <p><code>{createdPassword.password}</code></p>
+      {#if createdPassword.user.id === currentUser.id}
+        <p>你的会话已失效。请保存此密码，重新登录后设置新密码。</p>
+      {:else}
+        <p>请通过安全渠道交给用户，首次登录后须修改密码。</p>
+      {/if}
+    </div>
+    <div class="dialog-actions">
+      <button class="button primary" onclick={acknowledgePassword}>我已保存</button>
+    </div>
+  {/if}
+</dialog>
 
 <section class="panel">
   <div class="panel-heading">
@@ -199,7 +231,7 @@
       <div class="login-actions">
         <button class="button compact" disabled={busy} onclick={() => openEdit(item)}>修改</button>
         <button class="button compact" disabled={busy} onclick={() => toggleEnabled(item)}>{item.enabled ? '停用' : '启用'}</button>
-        <button class="button compact" disabled={busy} onclick={() => resetPassword(item)}>重置密码</button>
+        <button class="button compact" disabled={busy} onclick={() => openReset(item)}>重置密码</button>
         {#if item.id !== currentUser?.id}
           <button class="button compact destructive" disabled={busy} onclick={() => removeUser(item)}>删除</button>
         {/if}
@@ -207,6 +239,23 @@
     </div>
   {/each}
 </section>
+
+<dialog bind:this={resetDialog} aria-labelledby="reset-title"
+  oncancel={event => { if (busy) event.preventDefault() }}
+  onclose={() => { resetTarget = null }}>
+  {#if resetTarget}
+    <h2 id="reset-title">重置登录密码</h2>
+    <form class="form-stack" onsubmit={resetPassword}>
+      <p>将为 <strong>{resetTarget.displayName}</strong>（@{resetTarget.username}）生成一次性初始密码，当前密码和所有登录会话将失效。</p>
+      {#if resetError}<p class="notice danger" role="alert">{resetError}</p>{/if}
+      <AltchaVerification purpose="admin-reset" bind:this={verification} bind:verified />
+      <div class="dialog-actions">
+        <button type="button" class="button" disabled={busy} onclick={() => resetDialog.close()}>取消</button>
+        <button type="submit" class="button primary" disabled={busy || !verified}>确认重置</button>
+      </div>
+    </form>
+  {/if}
+</dialog>
 
 <dialog bind:this={createDialog}>
   <form onsubmit={createUser}>

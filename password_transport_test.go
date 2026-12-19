@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"crypto/ecdh"
 	"crypto/hpke"
 	"encoding/base64"
@@ -79,6 +80,36 @@ func requestPassword(t *testing.T, handler http.Handler, method, path string, bo
 	return sendJSON(t, handler, method, path, envelope, headers, session, browser)
 }
 
+func requestTemporaryPassword(t *testing.T, handler http.Handler, method, path string, body map[string]any, session *http.Cookie) (*httptest.ResponseRecorder, map[string]any) {
+	t.Helper()
+	replyKey, err := hpke.DHKEM(ecdh.P384()).GenerateKey()
+	if err != nil {
+		t.Fatal(err)
+	}
+	body["replyKey"] = replyKey.PublicKey().Bytes()
+	var rec *httptest.ResponseRecorder
+	var res map[string]any
+	if method == http.MethodPut {
+		rec, res = requestVerified(t, handler, method, path, "admin-reset", body, session)
+	} else {
+		rec, res = requestPassword(t, handler, method, path, body, session, nil)
+	}
+	if rec.Code == http.StatusOK {
+		data := res["data"].(map[string]any)
+		sealed, err := base64.StdEncoding.DecodeString(data["encryptedInitialPassword"].(string))
+		if err != nil {
+			t.Fatal(err)
+		}
+		info := "PhotolibIdp/initial-password/v1\nhttps://auth.example.test\n" + method + " " + path
+		password, err := hpke.Open(replyKey, hpke.HKDFSHA384(), hpke.AES256GCM(), []byte(info), sealed)
+		if err != nil || data["initialPassword"] != nil || bytes.Contains(rec.Body.Bytes(), password) {
+			t.Fatal("temporary password must only be returned as decryptable ciphertext")
+		}
+		data["initialPassword"] = string(password)
+	}
+	return rec, res
+}
+
 func TestOnlyEncryptedPasswordRequests(t *testing.T) {
 	_, handler := newTestServer(t)
 	session := adminSession(t, handler)
@@ -86,7 +117,9 @@ func TestOnlyEncryptedPasswordRequests(t *testing.T) {
 	_, browser := sealPassword(t, handler, "POST", loginURL, plain, session)
 	for _, tc := range []struct{ method, path string }{
 		{"POST", loginURL}, {"POST", "/api/v1/public/registrations"},
-		{"POST", "/api/v1/public/password-resets/confirm"},
+		{"POST", policyURL}, {"POST", altchaURL}, {"POST", "/api/v1/public/password-resets"},
+		{"POST", "/api/v1/users"}, {"PUT", "/api/v1/users/1/password"},
+		{"POST", "/api/v1/public/password-resets/inspect"}, {"POST", "/api/v1/public/password-resets/confirm"},
 		{"PUT", "/api/v1/auth/initial-password"}, {"PUT", "/api/v1/auth/password"},
 	} {
 		rec, res := sendJSON(t, handler, tc.method, tc.path, plain, nil, session, browser)
@@ -94,7 +127,7 @@ func TestOnlyEncryptedPasswordRequests(t *testing.T) {
 			t.Fatalf("%s accepted plaintext or passed it to validation: %d %s", tc.path, rec.Code, rec.Body)
 		}
 	}
-	for _, path := range []string{challengeURL, altchaURL, loginURL} {
+	for _, path := range []string{challengeURL, altchaURL, policyURL, loginURL} {
 		rec, _ := requestJSON(t, handler, "POST", path, nil, nil, map[string]string{"Origin": "https://other.example.test"})
 		if rec.Code != http.StatusForbidden {
 			t.Fatalf("%s did not check origin", path)
@@ -105,6 +138,40 @@ func TestOnlyEncryptedPasswordRequests(t *testing.T) {
 	}, session, nil)
 	if rec.Code != http.StatusOK || login(t, handler, "admin", "摄影AdminPass456") != http.StatusOK {
 		t.Fatalf("encrypted password change failed: %d %s", rec.Code, rec.Body)
+	}
+}
+
+func TestInvalidReplyKeyDoesNotCreateOrResetAccounts(t *testing.T) {
+	s, h := newTestServer(t)
+	admin := adminSession(t, h)
+	original := s.state.Users[1]
+	rec, body := requestPassword(t, h, "POST", "/api/v1/users", map[string]string{
+		"username": "new-user", "displayName": "User",
+	}, admin, nil)
+	if rec.Code != http.StatusBadRequest || body["code"] != "INVALID_PASSWORD_REQUEST" || len(s.state.Users) != 1 {
+		t.Fatalf("a missing reply key must prevent account creation, got %d %s", rec.Code, rec.Body)
+	}
+	rec, body = requestVerified(t, h, "PUT", "/api/v1/users/1/password", "admin-reset", map[string]any{
+		"replyKey": []byte("malformed"),
+	}, admin)
+	if rec.Code != http.StatusBadRequest || body["code"] != "INVALID_PASSWORD_REQUEST" ||
+		s.state.Users[1].PasswordHash != original.PasswordHash || len(s.sessions) != 1 {
+		t.Fatalf("invalid reply key affected the account, got %d %s", rec.Code, rec.Body)
+	}
+}
+
+func TestFailedPasswordSavePreservesCredentials(t *testing.T) {
+	s, h := newTestServer(t)
+	admin := adminSession(t, h)
+	_, signals := trustedDevice(t, s, fingerprints{Browser: randomToken(), Device: randomToken()}, 1)
+	original := s.state.Users[1]
+	s.path = filepath.Join(t.TempDir(), "missing", "state.json")
+	rec, _ := requestPassword(t, h, "PUT", "/api/v1/auth/password", map[string]string{
+		"oldPassword": "AdminPass123", "newPassword": "NewAdminPass456",
+	}, admin, nil)
+	if rec.Code != http.StatusInternalServerError || s.state.Users[1].PasswordHash != original.PasswordHash ||
+		len(s.sessions) != 1 || !s.risk.policy(signals, s.now(), true).skip {
+		t.Fatal("failed write must preserve the original password, sessions and device trust")
 	}
 }
 
@@ -180,11 +247,19 @@ func TestPasswordRateLimits(t *testing.T) {
 		login(t, handler, "another", "invalid") != http.StatusTooManyRequests {
 		t.Fatal("login IP budget must apply across identifiers")
 	}
-	store.passwords.encryption.issueIP = newKeyRateLimiter(time.Minute, 1)
 	store.passwords.altcha.issueIP = newKeyRateLimiter(time.Minute, 1)
-	for _, path := range []string{challengeURL, altchaURL} {
+	store.risk.policyIP = newKeyRateLimiter(time.Minute, 1)
+	for _, path := range []string{altchaURL, policyURL, challengeURL} {
+		if path == challengeURL {
+			store.passwords.encryption.issueIP = newKeyRateLimiter(time.Minute, 1)
+		}
 		for _, want := range []int{http.StatusOK, http.StatusTooManyRequests} {
-			rec, _ := requestJSON(t, handler, "POST", path, nil, nil, nil)
+			var body any
+			var browser *http.Cookie
+			if path != challengeURL {
+				body, browser = sealPassword(t, handler, "POST", path, map[string]string{"purpose": "login"})
+			}
+			rec, _ := requestJSON(t, handler, "POST", path, body, browser, nil)
 			if rec.Code != want {
 				t.Fatalf("%s got %d, want %d", path, rec.Code, want)
 			}
