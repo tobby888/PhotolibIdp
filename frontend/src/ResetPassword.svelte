@@ -1,7 +1,7 @@
 <script>
   import { onMount } from 'svelte'
+  import AltchaVerification from './AltchaVerification.svelte'
   import PasswordInput from './PasswordInput.svelte'
-  import { api } from './api.js'
   import { passwordRequest } from './passwordRequest.js'
 
   let { token = '', onCompleted = () => {} } = $props()
@@ -11,6 +11,8 @@
   let busy = $state(false)
   let error = $state('')
   let done = $state('')
+  let verification = $state()
+  let verified = $state(false)
 
   onMount(async () => {
     if (!token) {
@@ -19,7 +21,7 @@
       return
     }
     try {
-      account = await api('/api/v1/public/password-resets/inspect', { method: 'POST', body: { token } })
+      account = await passwordRequest('inspectReset', { token })
     } catch (err) {
       error = err.message
     } finally {
@@ -29,7 +31,7 @@
 
   async function submit(event) {
     event.preventDefault()
-    if (busy) return
+    if (busy || !verified) return
     const data = Object.fromEntries(new FormData(event.currentTarget))
     error = ''
     if (data.newPassword !== data.confirmPassword) {
@@ -43,6 +45,7 @@
       onCompleted()
     } catch (err) {
       error = err.message
+      verification?.reset()
       if (err.code === 'INVALID_RESET_TOKEN') account = null
     } finally {
       busy = false
@@ -69,8 +72,9 @@
     <input type="text" name="username" value={account.username} autocomplete="username" hidden readonly />
     <PasswordInput label="新密码" name="newPassword" required minlength="10" maxlength="72" placeholder="至少 10 位，包含字母和数字" autocomplete="new-password" />
     <PasswordInput label="确认新密码" name="confirmPassword" required minlength="10" maxlength="72" placeholder="再次输入新密码" autocomplete="new-password" />
+    <AltchaVerification purpose="reset" bind:this={verification} bind:verified />
     <div class="login-actions">
-      <button type="submit" class="button primary" disabled={busy}>{busy ? '保存中…' : '保存新密码'}</button>
+      <button type="submit" class="button primary" disabled={busy || !verified}>{busy ? '保存中…' : '保存新密码'}</button>
       <a class="button" href="#login">取消</a>
     </div>
   </form>

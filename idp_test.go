@@ -94,13 +94,13 @@ func TestAdminLoginSloganAndAccountLifecycle(t *testing.T) {
 	}
 
 	// Create a regular user account
-	rec, body = requestJSON(t, handler, http.MethodPost, "/api/v1/users", map[string]any{
+	rec, body = requestTemporaryPassword(t, handler, http.MethodPost, "/api/v1/users", map[string]any{
 		"username":    "photographer1",
 		"displayName": "张摄影",
 		"email":       "photo1@example.test",
 		"wecomUserid": "ZhangPhoto",
 		"admin":       false,
-	}, adminCookie, nil)
+	}, adminCookie)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("create user failed: %d %s", rec.Code, rec.Body.String())
 	}
@@ -116,12 +116,19 @@ func TestAdminLoginSloganAndAccountLifecycle(t *testing.T) {
 	}
 	memberCookie := rec.Result().Cookies()[0]
 
-	rec, _ = requestPassword(t, handler, http.MethodPut, "/api/v1/auth/initial-password", map[string]string{
+	rec, _ = requestVerified(t, handler, http.MethodPut, "/api/v1/auth/initial-password", "initial", map[string]any{
 		"initialPassword": initialPassword,
 		"newPassword":     "NewSecure123",
-	}, memberCookie, nil)
+	}, memberCookie)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("change initial password failed: %d %s", rec.Code, rec.Body.String())
+	}
+	if old, _ := requestJSON(t, handler, "GET", "/api/v1/auth/me", nil, memberCookie, nil); old.Code != http.StatusUnauthorized {
+		t.Fatal("a temporary-password session should not survive the initial change")
+	}
+	memberCookie = rec.Result().Cookies()[0]
+	if fresh, _ := requestJSON(t, handler, "GET", "/api/v1/auth/me", nil, memberCookie, nil); fresh.Code != http.StatusOK {
+		t.Fatal("the current browser must receive a fresh session")
 	}
 
 	// Admin disables and deletes user, releasing username and email
@@ -319,12 +326,12 @@ func TestAppPermissionsAssignmentPropagationAndRevocation(t *testing.T) {
 	adminCookie := rec.Result().Cookies()[0]
 
 	// Create a minister user
-	rec, createUserBody := requestJSON(t, handler, http.MethodPost, "/api/v1/users", map[string]any{
+	rec, createUserBody := requestTemporaryPassword(t, handler, http.MethodPost, "/api/v1/users", map[string]any{
 		"username":    "minister1",
 		"displayName": "张部长",
 		"email":       "minister1@example.test",
 		"admin":       false,
-	}, adminCookie, nil)
+	}, adminCookie)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("create user failed: %d %s", rec.Code, rec.Body.String())
 	}
@@ -335,13 +342,14 @@ func TestAppPermissionsAssignmentPropagationAndRevocation(t *testing.T) {
 	// Minister logs in and changes initial password
 	rec, _ = requestLogin(t, handler, "minister1", initialPwd)
 	ministerCookie := rec.Result().Cookies()[0]
-	rec, _ = requestPassword(t, handler, http.MethodPut, "/api/v1/auth/initial-password", map[string]string{
+	rec, _ = requestVerified(t, handler, http.MethodPut, "/api/v1/auth/initial-password", "initial", map[string]any{
 		"initialPassword": initialPwd,
 		"newPassword":     "MinisterPass123",
-	}, ministerCookie, nil)
+	}, ministerCookie)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("change initial password failed: %d %s", rec.Code, rec.Body.String())
 	}
+	ministerCookie = rec.Result().Cookies()[0]
 
 	// Register PhotolibMail with application permissions and assign mail.compose to minister
 	rec, mailAppBody := requestJSON(t, handler, http.MethodPost, "/api/v1/apps", map[string]any{

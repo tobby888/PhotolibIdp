@@ -3,12 +3,20 @@ import { randomInt } from 'node:crypto'
 // The assembler and the field lists stay in the build process. Only the
 // resulting local programs and their instruction numbers go to the browser.
 const forms = {
-  login: ['POST', '/api/v1/auth/login', ['username', 'password', 'altcha']],
-  initial: ['PUT', '/api/v1/auth/initial-password', ['initialPassword', 'newPassword']],
+  policy: ['POST', '/api/v1/auth/login-policy', ['fingerprints']],
+  altcha: ['POST', '/api/v1/auth/altcha-challenge', ['purpose', 'fingerprints']],
+  login: ['POST', '/api/v1/auth/login', ['username', 'password', 'altcha', 'website', 'fingerprints']],
+  initial: ['PUT', '/api/v1/auth/initial-password', ['initialPassword', 'newPassword', 'altcha', 'fingerprints']],
   change: ['PUT', '/api/v1/auth/password', ['oldPassword', 'newPassword']],
   register: ['POST', '/api/v1/public/registrations',
     ['code', 'username', 'displayName', 'email', 'password', 'confirmPassword', 'emailToken']],
-  reset: ['POST', '/api/v1/public/password-resets/confirm', ['token', 'newPassword', 'confirmPassword']],
+  requestReset: ['POST', '/api/v1/public/password-resets', ['identifier', 'altcha', 'fingerprints']],
+  inspectReset: ['POST', '/api/v1/public/password-resets/inspect', ['token']],
+  reset: ['POST', '/api/v1/public/password-resets/confirm',
+    ['token', 'newPassword', 'confirmPassword', 'altcha', 'fingerprints']],
+  createUser: ['POST', '/api/v1/users',
+    ['username', 'displayName', 'email', 'phone', 'wecomUserid', 'studentId', 'admin', 'replyKey']],
+  adminReset: ['PUT', '/api/v1/users/:id/password', ['altcha', 'fingerprints', 'replyKey']],
 }
 
 function byteAllocator() {
@@ -54,6 +62,8 @@ function assemble(op, [method, path, fields]) {
   const input = emit(op.INPUT)
   const payload = emit(op.OBJECT, ...fields.flatMap(field => {
     const name = literal(field)
+    if (field === 'fingerprints') return [name, emit(op.FINGERPRINTS)]
+    if (field === 'replyKey') return [name, emit(op.REPLY_KEY)]
     return [name, emit(op.GET, input, name)]
   }))
   const challenge = emit(op.CHALLENGE, literal('/api/v1/auth/password-challenge'))
@@ -61,7 +71,9 @@ function assemble(op, [method, path, fields]) {
   const pub = emit(op.GET, challenge, literal('publicKey'))
   const key = emit(op.IMPORT, emit(op.DECODE, pub))
   const verb = literal(method)
-  const url = literal(path)
+  const [prefix, suffix] = path.split(':id')
+  const url = suffix === undefined ? literal(path)
+    : emit(op.JOIN, literal(prefix), emit(op.USER_ID, input), literal(suffix))
   const context = [literal('PhotolibIdp/v1\n'), emit(op.ORIGIN), literal('\n'),
     verb, literal(' '), url, literal('\n'), id]
   const info = emit(op.JOIN, ...context)
@@ -85,7 +97,7 @@ export function passwordProgram() {
     load(id) {
       if (id !== '\0' + moduleId) return
       const opcode = byteAllocator()
-      const names = ['TEXT', 'INPUT', 'OBJECT', 'GET', 'CHALLENGE', 'DECODE', 'IMPORT',
+      const names = ['TEXT', 'INPUT', 'FINGERPRINTS', 'REPLY_KEY', 'USER_ID', 'OBJECT', 'GET', 'CHALLENGE', 'DECODE', 'IMPORT',
         'ORIGIN', 'JOIN', 'JSON', 'UTF8', 'PAD', 'SEAL', 'CONCAT', 'ENCODE', 'SUBMIT']
       const op = Object.fromEntries(names.map(name => [name, opcode()]))
       const programs = Object.fromEntries(Object.entries(forms).map(([k, v]) => [k, assemble(op, v)]))

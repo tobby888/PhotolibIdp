@@ -8,6 +8,8 @@ import (
 	"net/http"
 	"sync"
 	"time"
+
+	"golang.org/x/crypto/bcrypt"
 )
 
 const (
@@ -40,14 +42,14 @@ func newChallengePool[T any]() *challengePool[T] {
 
 type passwordProtection struct {
 	encryption       *challengePool[hpke.PrivateKey]
-	altcha           *challengePool[string]
+	altcha           *challengePool[altchaTicket]
 	loginIP, account *keyRateLimiter
 }
 
 func newPasswordProtection() *passwordProtection {
 	return &passwordProtection{
 		encryption: newChallengePool[hpke.PrivateKey](),
-		altcha:     newChallengePool[string](),
+		altcha:     newChallengePool[altchaTicket](),
 		loginIP:    newKeyRateLimiter(2*time.Second, 30),
 		account:    newKeyRateLimiter(15*time.Second, 8),
 	}
@@ -175,4 +177,28 @@ func (s *idpStore) openPasswordRequest(w http.ResponseWriter, r *http.Request, d
 	}
 	defer clear(plain)
 	return json.Unmarshal(plain, dst) == nil
+}
+
+// The admin's browser supplies a fresh reply key inside the authenticated
+// request. Finish sealing the generated password before changing the account.
+func (s *idpStore) prepareInitialPassword(w http.ResponseWriter, r *http.Request, replyKey []byte) (hash, sealed []byte, ok bool) {
+	publicKey, err := hpke.DHKEM(ecdh.P384()).NewPublicKey(replyKey)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "INVALID_PASSWORD_REQUEST", "密码接收密钥无效，请刷新页面后重试")
+		return nil, nil, false
+	}
+	password := generateInitialPassword()
+	defer clear(password)
+	info := "PhotolibIdp/initial-password/v1\n" + s.origin + "\n" + r.Method + " " + r.URL.Path
+	sealed, err = hpke.Seal(publicKey, hpke.HKDFSHA384(), hpke.AES256GCM(), []byte(info), password)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "INTERNAL_ERROR", "无法加密初始密码")
+		return nil, nil, false
+	}
+	hash, err = bcrypt.GenerateFromPassword(password, bcrypt.DefaultCost)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "INTERNAL_ERROR", "无法生成初始密码")
+		return nil, nil, false
+	}
+	return hash, sealed, true
 }
