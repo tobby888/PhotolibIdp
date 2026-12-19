@@ -39,6 +39,8 @@ test('the VM encrypts only the selected fields, bound to origin, method, path an
       const requests = t.mock.method(globalThis, 'fetch', async (url, options) => {
         assert.equal(options.redirect, 'error')
         assert.equal(options.mode, 'same-origin')
+        assert.equal(options.referrerPolicy, 'strict-origin')
+        assert.notEqual(options.referrer, '') // An empty referrer also makes WebKit send Origin: null.
         assert.equal(options.cache, 'no-store')
         if (url === '/api/v1/auth/password-challenge') {
           assert.equal(options.method, 'POST')
