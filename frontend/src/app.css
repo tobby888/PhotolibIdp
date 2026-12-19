@@ -42,11 +42,12 @@ pre { white-space: pre-wrap; overflow-wrap: anywhere; background: #f6f7fa; paddi
 .login-card { width: min(100%, 490px); padding: clamp(26px, 6vw, 44px); border: 1px solid var(--line); border-radius: 18px; background: white; box-shadow: 0 22px 70px #1e3a8a12; }
 .login-card h1 { margin: 22px 0 8px; font-size: clamp(1.45rem, 5vw, 1.85rem); }
 .login-card > p { margin: 0 0 18px; color: var(--muted); }
+.login-card > .session-status { margin-top: 20px; }
 .form-stack { display: grid; gap: 13px; margin-top: 14px; }
-.form-stack label { display: grid; gap: 5px; font-size: .9rem; font-weight: 600; }
+.form-stack label:not(:where(altcha-widget *)) { display: grid; gap: 5px; font-size: .9rem; font-weight: 600; }
 .form-stack .field { display: grid; gap: 5px; }
 .form-stack .field > label { display: block; font-size: .9rem; font-weight: 600; }
-.form-stack input, .form-stack textarea, .form-stack select, .toolbar-input {
+.form-stack input:not(:where(altcha-widget *)), .form-stack textarea, .form-stack select, .toolbar-input {
   width: 100%; padding: 8px 11px; border: 1px solid #cbd1de; border-radius: 8px; font: inherit; font-weight: 400; background: white;
 }
 .password-field { position: relative; display: flex; align-items: center; }

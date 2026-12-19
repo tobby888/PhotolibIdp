@@ -12,7 +12,7 @@ const decoder = new TextDecoder()
 const decode = value => Uint8Array.from(atob(value), c => c.charCodeAt(0))
 // WebKit sends Origin: null for same-origin mode under the page's no-referrer
 // policy. Send only the site origin, never the page path or query string.
-const policy = {
+export const passwordFetchOptions = {
   redirect: 'error',
   mode: 'same-origin',
   referrerPolicy: 'strict-origin',
@@ -60,7 +60,7 @@ export async function passwordRequest(action, input) {
       }
       case op.GET: regs[dst] = read()[read()]; break
       case op.CHALLENGE: {
-        const challenge = await api(read(), { ...policy, method: 'POST' })
+        const challenge = await api(read(), { ...passwordFetchOptions, method: 'POST' })
         if (!/^[\w-]{43}$/.test(challenge?.id) || typeof challenge?.publicKey !== 'string') {
           throw new Error('无法获取加密参数，请刷新页面后重试')
         }
@@ -99,7 +99,7 @@ export async function passwordRequest(action, input) {
         const method = read()
         const path = read()
         const body = read()
-        return api(path, { ...policy, method, body })
+        return api(path, { ...passwordFetchOptions, method, body })
       }
       default: throw new Error('密码组件加载失败，请刷新页面后重试')
     }

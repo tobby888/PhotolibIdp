@@ -79,10 +79,7 @@ func sendJSON(t *testing.T, handler http.Handler, method, path string, body any,
 func TestAdminLoginSloganAndAccountLifecycle(t *testing.T) {
 	_, handler := newTestServer(t)
 
-	rec, body := requestPassword(t, handler, http.MethodPost, "/api/v1/auth/login", map[string]string{
-		"username": "admin",
-		"password": "AdminPass123",
-	}, nil, nil)
+	rec, body := requestLogin(t, handler, "admin", "AdminPass123")
 	if rec.Code != http.StatusOK {
 		t.Fatalf("admin login failed: %d %s", rec.Code, rec.Body.String())
 	}
@@ -113,10 +110,7 @@ func TestAdminLoginSloganAndAccountLifecycle(t *testing.T) {
 	userID := createdUser["id"].(string)
 
 	// New user logs in and must change initial password first
-	rec, _ = requestPassword(t, handler, http.MethodPost, "/api/v1/auth/login", map[string]string{
-		"username": "photo1@example.test",
-		"password": initialPassword,
-	}, nil, nil)
+	rec, _ = requestLogin(t, handler, "photo1@example.test", initialPassword)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("email login failed: %d %s", rec.Code, rec.Body.String())
 	}
@@ -148,10 +142,7 @@ func TestAdminLoginSloganAndAccountLifecycle(t *testing.T) {
 func TestRegistrationCodeApplicationAndAppAccessOAuthFlow(t *testing.T) {
 	store, handler := newTestServer(t)
 
-	rec, _ := requestPassword(t, handler, http.MethodPost, "/api/v1/auth/login", map[string]string{
-		"username": "admin",
-		"password": "AdminPass123",
-	}, nil, nil)
+	rec, _ := requestLogin(t, handler, "admin", "AdminPass123")
 	adminCookie := rec.Result().Cookies()[0]
 
 	// 1. Register two applications: PhotoLib (ALL_AUTHENTICATED) and Deplyt (RESTRICTED)
@@ -208,10 +199,7 @@ func TestRegistrationCodeApplicationAndAppAccessOAuthFlow(t *testing.T) {
 	appID := subBody["data"].(map[string]any)["id"].(string)
 
 	// Before approval, login must fail
-	rec, _ = requestPassword(t, handler, http.MethodPost, "/api/v1/auth/login", map[string]string{
-		"username": "newmember",
-		"password": "MemberPass123",
-	}, nil, nil)
+	rec, _ = requestLogin(t, handler, "newmember", "MemberPass123")
 	if rec.Code != http.StatusUnauthorized {
 		t.Fatalf("unapproved applicant should not log in, got %d", rec.Code)
 	}
@@ -225,10 +213,7 @@ func TestRegistrationCodeApplicationAndAppAccessOAuthFlow(t *testing.T) {
 	}
 
 	// 5. Approved member logs in
-	rec, loginBody := requestPassword(t, handler, http.MethodPost, "/api/v1/auth/login", map[string]string{
-		"username": "newmember",
-		"password": "MemberPass123",
-	}, nil, nil)
+	rec, loginBody := requestLogin(t, handler, "newmember", "MemberPass123")
 	if rec.Code != http.StatusOK {
 		t.Fatalf("approved member login failed: %d %s", rec.Code, rec.Body.String())
 	}
@@ -327,10 +312,7 @@ func TestRegistrationCodeApplicationAndAppAccessOAuthFlow(t *testing.T) {
 func TestAppPermissionsAssignmentPropagationAndRevocation(t *testing.T) {
 	_, handler := newTestServer(t)
 
-	rec, _ := requestPassword(t, handler, http.MethodPost, "/api/v1/auth/login", map[string]string{
-		"username": "admin",
-		"password": "AdminPass123",
-	}, nil, nil)
+	rec, _ := requestLogin(t, handler, "admin", "AdminPass123")
 	if rec.Code != http.StatusOK {
 		t.Fatalf("admin login failed: %d", rec.Code)
 	}
@@ -351,10 +333,7 @@ func TestAppPermissionsAssignmentPropagationAndRevocation(t *testing.T) {
 	ministerID := userData["user"].(map[string]any)["id"].(string)
 
 	// Minister logs in and changes initial password
-	rec, _ = requestPassword(t, handler, http.MethodPost, "/api/v1/auth/login", map[string]string{
-		"username": "minister1",
-		"password": initialPwd,
-	}, nil, nil)
+	rec, _ = requestLogin(t, handler, "minister1", initialPwd)
 	ministerCookie := rec.Result().Cookies()[0]
 	rec, _ = requestPassword(t, handler, http.MethodPut, "/api/v1/auth/initial-password", map[string]string{
 		"initialPassword": initialPwd,

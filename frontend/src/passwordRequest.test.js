@@ -20,7 +20,7 @@ test('the VM encrypts only the selected fields, bound to origin, method, path an
   const password = '摄影会员 12345!'
   const username = 'member@example.test'
   const cases = [
-    ['login', 'POST', '/api/v1/auth/login', { username, password }],
+    ['login', 'POST', '/api/v1/auth/login', { username, password, altcha: 'login-proof' }],
     ['initial', 'PUT', '/api/v1/auth/initial-password', { initialPassword: 'temporary', newPassword: password }],
     ['change', 'PUT', '/api/v1/auth/password', { oldPassword: 'original', newPassword: password }],
     ['register', 'POST', '/api/v1/public/registrations', {

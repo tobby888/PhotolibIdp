@@ -60,9 +60,7 @@ func shiftClock(store *idpStore, d time.Duration) {
 
 func adminSession(t *testing.T, handler http.Handler) *http.Cookie {
 	t.Helper()
-	rec, _ := requestPassword(t, handler, http.MethodPost, "/api/v1/auth/login", map[string]string{
-		"username": "admin", "password": "AdminPass123",
-	}, nil, nil)
+	rec, _ := requestLogin(t, handler, "admin", "AdminPass123")
 	if rec.Code != http.StatusOK {
 		t.Fatalf("admin login failed: %d %s", rec.Code, rec.Body.String())
 	}
@@ -114,9 +112,7 @@ func createMember(t *testing.T, handler http.Handler, admin *http.Cookie, userna
 	}
 	data := body["data"].(map[string]any)
 	initial := data["initialPassword"].(string)
-	rec, _ = requestPassword(t, handler, http.MethodPost, "/api/v1/auth/login", map[string]string{
-		"username": username, "password": initial,
-	}, nil, nil)
+	rec, _ = requestLogin(t, handler, username, initial)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("member login failed: %d %s", rec.Code, rec.Body.String())
 	}
@@ -142,9 +138,7 @@ func resetTokenFromMail(t *testing.T, mail outgoingMail) string {
 
 func login(t *testing.T, handler http.Handler, username, password string) int {
 	t.Helper()
-	rec, _ := requestPassword(t, handler, http.MethodPost, "/api/v1/auth/login", map[string]string{
-		"username": username, "password": password,
-	}, nil, nil)
+	rec, _ := requestLogin(t, handler, username, password)
 	return rec.Code
 }
 
@@ -314,9 +308,7 @@ func TestPasswordResetByEmail(t *testing.T) {
 	mailer := testMailer(store)
 	admin := adminSession(t, handler)
 	_, password := createMember(t, handler, admin, "member1", "member1@example.test")
-	rec, _ := requestPassword(t, handler, http.MethodPost, "/api/v1/auth/login", map[string]string{
-		"username": "member1", "password": password,
-	}, nil, nil)
+	rec, _ := requestLogin(t, handler, "member1", password)
 	memberSession := rec.Result().Cookies()[0]
 
 	requestReset := func(identifier string) map[string]any {
@@ -426,9 +418,7 @@ func TestPasswordResetLinkInvalidatedAndAdminTemporaryPasswordUnchanged(t *testi
 	if inspect(token) != http.StatusBadRequest {
 		t.Fatal("reset link must die once the password is changed elsewhere")
 	}
-	rec, body = requestPassword(t, handler, http.MethodPost, "/api/v1/auth/login", map[string]string{
-		"username": "member2", "password": temporary,
-	}, nil, nil)
+	rec, body = requestLogin(t, handler, "member2", temporary)
 	if rec.Code != http.StatusOK || body["data"].(map[string]any)["mustChangePassword"] != true {
 		t.Fatalf("temporary password login should require a change, got %d %s", rec.Code, rec.Body.String())
 	}
