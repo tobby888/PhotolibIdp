@@ -102,6 +102,7 @@ func newServerHandler(store *idpStore) (http.Handler, error) {
 	mux.HandleFunc("PUT /api/v1/oauth/users/{id}/student-id", store.handleAppFillStudentID)
 
 	// Browser session authentication endpoints
+	mux.HandleFunc("POST /api/v1/auth/altcha-challenge", store.requireSameOrigin(store.handleAltchaChallenge))
 	mux.HandleFunc("POST /api/v1/auth/password-challenge", store.requireSameOrigin(store.handlePasswordChallenge))
 	mux.HandleFunc("POST /api/v1/auth/login", store.requireSameOrigin(store.handleLogin))
 	mux.HandleFunc("POST /api/v1/auth/logout", store.requireSameOrigin(store.handleLogout))

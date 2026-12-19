@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { pbkdf2, solveChallenge } from 'altcha/lib'
 import { compile } from './compile.js'
 
 // Run against Go's loopback HTTPS test server. Node's fetch has no browser
@@ -19,13 +20,22 @@ globalThis.fetch = async (path, options) => {
   return res
 }
 
-const { passwordRequest } = await compile()
+const { passwordRequest, passwordFetchOptions } = await compile()
+async function login(password) {
+  const response = await fetch('/api/v1/auth/altcha-challenge', { ...passwordFetchOptions, method: 'POST' })
+  assert.equal(response.status, 200)
+  const challenge = await response.json()
+  const solution = await solveChallenge({ challenge, deriveKey: pbkdf2.deriveKey })
+  assert.ok(solution)
+  const altcha = btoa(JSON.stringify({ challenge, solution }))
+  return passwordRequest('login', { username, password, altcha })
+}
+
 const username = 'admin'
 const password = 'AdminPass123'
 const newPassword = '摄影2026Test!'
-const login = await passwordRequest('login', { username, password })
-assert.equal(login.user.username, username)
+await assert.rejects(passwordRequest('login', { username, password }), { code: 'INVALID_ALTCHA' })
+assert.equal((await login(password)).user.username, username)
 await passwordRequest('change', { oldPassword: password, newPassword })
-await assert.rejects(passwordRequest('login', { username, password }), { status: 401 })
-const updated = await passwordRequest('login', { username, password: newPassword })
-assert.equal(updated.user.username, username)
+await assert.rejects(login(password), { status: 401 })
+assert.equal((await login(newPassword)).user.username, username)

@@ -2,6 +2,7 @@
   import { onMount } from 'svelte'
   import Applications from './Applications.svelte'
   import ForgotPassword from './ForgotPassword.svelte'
+  import LoginForm from './LoginForm.svelte'
   import PasswordInput from './PasswordInput.svelte'
   import Register from './Register.svelte'
   import RegistrationCodes from './RegistrationCodes.svelte'
@@ -119,10 +120,8 @@
     }
   }
 
-  async function signIn(event) {
-    event.preventDefault()
+  async function signIn(data) {
     if (busy) return
-    const data = Object.fromEntries(new FormData(event.currentTarget))
     busy = true
     error = ''
     try {
@@ -265,7 +264,7 @@
   <main class="login">
     <section class="login-card">
       <div class="brand"><span>PhotolibIdp</span><small>{slogan}</small></div>
-      <p style="margin-top:20px" role="status">正在检查登录状态…</p>
+      <p class="session-status" role="status">正在检查登录状态…</p>
     </section>
   </main>
 {:else if parsed.route === 'reset-password'}
@@ -299,15 +298,7 @@
       <h1>登录统一身份认证中心</h1>
       <p>{parsed.route === 'authorize' ? '使用你的账号或邮箱登录，登录后将继续完成应用单点登录。' : '使用你的账号或邮箱登录。'}</p>
       {#if error}<p class="notice danger" role="alert">{error}</p>{/if}
-      <form class="form-stack" onsubmit={signIn}>
-        <label>账号或邮箱 <input name="username" required autocomplete="username" placeholder="请输入登录账号或邮箱" /></label>
-        <PasswordInput label="密码" name="password" required autocomplete="current-password" placeholder="请输入密码" />
-        <div class="form-aux"><a href="#forgot-password">忘记密码？</a></div>
-        <div class="login-actions">
-          <button type="submit" class="button primary" disabled={busy}>登录</button>
-          <a class="button" href="#register">有注册码？申请注册账号</a>
-        </div>
-      </form>
+      <LoginForm {busy} onSignIn={signIn} />
     </section>
   </main>
 {:else if user.mustChangePassword}

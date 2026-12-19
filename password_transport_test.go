@@ -40,9 +40,9 @@ func TestCompiledPasswordClientOverTLS(t *testing.T) {
 	}
 }
 
-func sealPassword(t *testing.T, handler http.Handler, method, path string, body any, session *http.Cookie) (passwordEnvelope, *http.Cookie) {
+func sealPassword(t *testing.T, handler http.Handler, method, path string, body any, requestCookies ...*http.Cookie) (passwordEnvelope, *http.Cookie) {
 	t.Helper()
-	rec, res := requestJSON(t, handler, http.MethodPost, challengeURL, nil, session, nil)
+	rec, res := sendJSON(t, handler, http.MethodPost, challengeURL, nil, nil, requestCookies...)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("password challenge failed: %d %s", rec.Code, rec.Body.String())
 	}
@@ -94,7 +94,7 @@ func TestOnlyEncryptedPasswordRequests(t *testing.T) {
 			t.Fatalf("%s accepted plaintext or passed it to validation: %d %s", tc.path, rec.Code, rec.Body)
 		}
 	}
-	for _, path := range []string{challengeURL, loginURL} {
+	for _, path := range []string{challengeURL, altchaURL, loginURL} {
 		rec, _ := requestJSON(t, handler, "POST", path, nil, nil, map[string]string{"Origin": "https://other.example.test"})
 		if rec.Code != http.StatusForbidden {
 			t.Fatalf("%s did not check origin", path)
@@ -140,25 +140,27 @@ func TestPasswordChallengeBindingsAndExpiry(t *testing.T) {
 
 func TestPasswordChallengeConsumedAtomically(t *testing.T) {
 	_, handler := newTestServer(t)
+	proof, cookie := solveLoginAltcha(t, handler)
 	envelope, browser := sealPassword(t, handler, "POST", loginURL, map[string]string{
-		"username": "admin", "password": "AdminPass123",
-	}, nil)
+		"username": "admin", "password": "AdminPass123", "altcha": encodeAltcha(t, proof),
+	}, cookie)
 	const n = 6
-	results := make(chan int, n)
+	results := make(chan string, n)
 	for range n {
 		go func() {
-			rec, _ := requestJSON(t, handler, "POST", loginURL, envelope, browser, nil)
-			results <- rec.Code
+			_, res := requestJSON(t, handler, "POST", loginURL, envelope, browser, nil)
+			code, _ := res["code"].(string)
+			results <- code
 		}()
 	}
 	success := 0
 	for range n {
 		switch code := <-results; code {
-		case http.StatusOK:
+		case "OK":
 			success++
-		case http.StatusBadRequest:
+		case "INVALID_PASSWORD_REQUEST":
 		default:
-			t.Fatalf("unexpected replay response: %d", code)
+			t.Fatalf("unexpected replay response: %q", code)
 		}
 	}
 	if success != 1 {
@@ -178,11 +180,14 @@ func TestPasswordRateLimits(t *testing.T) {
 		login(t, handler, "another", "invalid") != http.StatusTooManyRequests {
 		t.Fatal("login IP budget must apply across identifiers")
 	}
-	store.passwords.issueIP = newKeyRateLimiter(time.Minute, 1)
-	for _, want := range []int{http.StatusOK, http.StatusTooManyRequests} {
-		rec, _ := requestJSON(t, handler, "POST", challengeURL, nil, nil, nil)
-		if rec.Code != want {
-			t.Fatalf("challenge got %d, want %d", rec.Code, want)
+	store.passwords.encryption.issueIP = newKeyRateLimiter(time.Minute, 1)
+	store.passwords.altcha.issueIP = newKeyRateLimiter(time.Minute, 1)
+	for _, path := range []string{challengeURL, altchaURL} {
+		for _, want := range []int{http.StatusOK, http.StatusTooManyRequests} {
+			rec, _ := requestJSON(t, handler, "POST", path, nil, nil, nil)
+			if rec.Code != want {
+				t.Fatalf("%s got %d, want %d", path, rec.Code, want)
+			}
 		}
 	}
 }

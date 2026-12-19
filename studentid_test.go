@@ -126,8 +126,7 @@ type testApp struct{ clientID, secret, redirect string }
 
 func adminLogin(t *testing.T, handler http.Handler) (*http.Cookie, string) {
 	t.Helper()
-	rec, body := requestPassword(t, handler, http.MethodPost, "/api/v1/auth/login",
-		map[string]string{"username": "admin", "password": "AdminPass123"}, nil, nil)
+	rec, body := requestLogin(t, handler, "admin", "AdminPass123")
 	if rec.Code != http.StatusOK {
 		t.Fatalf("admin login failed: %d %s", rec.Code, rec.Body.String())
 	}

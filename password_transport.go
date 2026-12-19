@@ -16,26 +16,40 @@ const (
 	maxPasswordChallenges = 4096
 )
 
-type passwordChallenge struct {
-	key     hpke.PrivateKey
+type browserChallenge[T any] struct {
+	key     T
 	binding string
 	expires time.Time
 }
 
-// Challenges and rate budgets are process-local, like browser sessions.
+// Keep encryption and ALTCHA keys in separate, bounded pools. Both challenges
+// are single-use and bound to the browser and its session at issuance.
+type challengePool[T any] struct {
+	mu        sync.Mutex
+	pending   map[string]browserChallenge[T]
+	nextPrune time.Time
+	issueIP   *keyRateLimiter
+}
+
+func newChallengePool[T any]() *challengePool[T] {
+	return &challengePool[T]{
+		pending: make(map[string]browserChallenge[T]),
+		issueIP: newKeyRateLimiter(time.Second, 60),
+	}
+}
+
 type passwordProtection struct {
-	mu                        sync.Mutex
-	pending                   map[string]passwordChallenge
-	nextPrune                 time.Time
-	issueIP, loginIP, account *keyRateLimiter
+	encryption       *challengePool[hpke.PrivateKey]
+	altcha           *challengePool[string]
+	loginIP, account *keyRateLimiter
 }
 
 func newPasswordProtection() *passwordProtection {
 	return &passwordProtection{
-		pending: make(map[string]passwordChallenge),
-		issueIP: newKeyRateLimiter(time.Second, 60),
-		loginIP: newKeyRateLimiter(2*time.Second, 30),
-		account: newKeyRateLimiter(15*time.Second, 8),
+		encryption: newChallengePool[hpke.PrivateKey](),
+		altcha:     newChallengePool[string](),
+		loginIP:    newKeyRateLimiter(2*time.Second, 30),
+		account:    newKeyRateLimiter(15*time.Second, 8),
 	}
 }
 
@@ -47,7 +61,7 @@ func passwordBinding(r *http.Request, browser string) string {
 	return sha256Hex(browser + "\n" + session)
 }
 
-func (p *passwordProtection) add(id string, challenge passwordChallenge, now time.Time) bool {
+func (p *challengePool[T]) add(id string, challenge browserChallenge[T], now time.Time) bool {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if !now.Before(p.nextPrune) {
@@ -65,9 +79,54 @@ func (p *passwordProtection) add(id string, challenge passwordChallenge, now tim
 	return true
 }
 
-func (s *idpStore) handlePasswordChallenge(w http.ResponseWriter, r *http.Request) {
-	if !s.passwords.issueIP.allow(clientAddress(r)) {
+func (p *challengePool[T]) allowIssue(w http.ResponseWriter, r *http.Request) bool {
+	if !p.issueIP.allow(clientAddress(r)) {
 		writeError(w, http.StatusTooManyRequests, "RATE_LIMITED", "请求过于频繁，请稍后再试")
+		return false
+	}
+	return true
+}
+
+func (p *challengePool[T]) issue(w http.ResponseWriter, r *http.Request, id string, key T, now, expires time.Time) bool {
+	var browser string
+	if c, err := r.Cookie(passwordCookieName); err == nil && validToken(c.Value) {
+		browser = c.Value
+	} else {
+		browser = randomToken()
+	}
+	if !p.add(id, browserChallenge[T]{
+		key: key, binding: passwordBinding(r, browser), expires: expires,
+	}, now) {
+		writeError(w, http.StatusTooManyRequests, "RATE_LIMITED", "请求过多，请稍后再试")
+		return false
+	}
+	setCookie(w, passwordCookieName, browser, 600)
+	return true
+}
+
+// Consume before verification or decryption, even on failure.
+func (p *challengePool[T]) take(r *http.Request, id string, now time.Time) (T, bool) {
+	var zero T
+	browser, err := r.Cookie(passwordCookieName)
+	if err != nil || !validToken(browser.Value) {
+		return zero, false
+	}
+	binding := passwordBinding(r, browser.Value)
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	c, ok := p.pending[id]
+	if !ok || c.binding != binding {
+		return zero, false
+	}
+	delete(p.pending, id)
+	if !now.Before(c.expires) {
+		return zero, false
+	}
+	return c.key, true
+}
+
+func (s *idpStore) handlePasswordChallenge(w http.ResponseWriter, r *http.Request) {
+	if !s.passwords.encryption.allowIssue(w, r) {
 		return
 	}
 	key, err := hpke.DHKEM(ecdh.P384()).GenerateKey()
@@ -75,37 +134,10 @@ func (s *idpStore) handlePasswordChallenge(w http.ResponseWriter, r *http.Reques
 		writeError(w, http.StatusInternalServerError, "INTERNAL_ERROR", "无法建立加密连接，请稍后重试")
 		return
 	}
-	var browser string
-	if c, err := r.Cookie(passwordCookieName); err == nil && validToken(c.Value) {
-		browser = c.Value
-	} else {
-		browser = randomToken()
-	}
 	id, now := randomToken(), s.now()
-	if !s.passwords.add(id, passwordChallenge{
-		key: key, binding: passwordBinding(r, browser), expires: now.Add(passwordChallengeTTL),
-	}, now) {
-		writeError(w, http.StatusTooManyRequests, "RATE_LIMITED", "请求过多，请稍后再试")
-		return
+	if s.passwords.encryption.issue(w, r, id, key, now, now.Add(passwordChallengeTTL)) {
+		writeOK(w, map[string]any{"id": id, "publicKey": key.PublicKey().Bytes()})
 	}
-	setCookie(w, passwordCookieName, browser, 600)
-	writeOK(w, map[string]any{"id": id, "publicKey": key.PublicKey().Bytes()})
-}
-
-// Consume before decryption, including for invalid ciphertext. A concurrent
-// duplicate cannot reach the password verifier or create a second session.
-func (p *passwordProtection) take(id, binding string, now time.Time) hpke.PrivateKey {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	c, ok := p.pending[id]
-	if !ok || c.binding != binding {
-		return nil
-	}
-	delete(p.pending, id)
-	if !now.Before(c.expires) {
-		return nil
-	}
-	return c.key
 }
 
 type passwordEnvelope struct {
@@ -122,10 +154,6 @@ func (s *idpStore) readPasswordRequest(w http.ResponseWriter, r *http.Request, d
 }
 
 func (s *idpStore) openPasswordRequest(w http.ResponseWriter, r *http.Request, dst any) bool {
-	browser, err := r.Cookie(passwordCookieName)
-	if err != nil || !validToken(browser.Value) {
-		return false
-	}
 	body := http.MaxBytesReader(w, r.Body, 16<<10)
 	defer body.Close()
 	var envelope passwordEnvelope
@@ -134,8 +162,8 @@ func (s *idpStore) openPasswordRequest(w http.ResponseWriter, r *http.Request, d
 	if dec.Decode(&envelope) != nil || dec.Decode(new(any)) != io.EOF || !validToken(envelope.ChallengeID) {
 		return false
 	}
-	key := s.passwords.take(envelope.ChallengeID, passwordBinding(r, browser.Value), s.now())
-	if key == nil {
+	key, ok := s.passwords.encryption.take(r, envelope.ChallengeID, s.now())
+	if !ok {
 		return false
 	}
 	// RFC 9180 single-shot HPKE. The context is reconstructed from trusted

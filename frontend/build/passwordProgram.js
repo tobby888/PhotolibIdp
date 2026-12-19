@@ -3,7 +3,7 @@ import { randomInt } from 'node:crypto'
 // The assembler and the field lists stay in the build process. Only the
 // resulting local programs and their instruction numbers go to the browser.
 const forms = {
-  login: ['POST', '/api/v1/auth/login', ['username', 'password']],
+  login: ['POST', '/api/v1/auth/login', ['username', 'password', 'altcha']],
   initial: ['PUT', '/api/v1/auth/initial-password', ['initialPassword', 'newPassword']],
   change: ['PUT', '/api/v1/auth/password', ['oldPassword', 'newPassword']],
   register: ['POST', '/api/v1/public/registrations',

@@ -271,8 +271,13 @@ func (s *idpStore) handleLogin(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Username string `json:"username"`
 		Password string `json:"password"`
+		Altcha   string `json:"altcha"`
 	}
 	if !s.readPasswordRequest(w, r, &req) {
+		return
+	}
+	if !s.verifyLoginAltcha(r, req.Altcha) {
+		writeError(w, http.StatusBadRequest, "INVALID_ALTCHA", "登录验证无效或已过期，请重新验证")
 		return
 	}
 	if strings.TrimSpace(req.Username) == "" || req.Password == "" {
