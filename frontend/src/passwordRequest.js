@@ -10,7 +10,14 @@ const suite = new CipherSuite({
 const encoder = new TextEncoder()
 const decoder = new TextDecoder()
 const decode = value => Uint8Array.from(atob(value), c => c.charCodeAt(0))
-const policy = { redirect: 'error', mode: 'same-origin', cache: 'no-store' }
+// WebKit sends Origin: null for same-origin mode under the page's no-referrer
+// policy. Send only the site origin, never the page path or query string.
+const policy = {
+  redirect: 'error',
+  mode: 'same-origin',
+  referrerPolicy: 'strict-origin',
+  cache: 'no-store',
+}
 
 // JSON allows trailing spaces. Hide small differences in password length
 // without imposing a fixed limit on international names and e-mail addresses.
