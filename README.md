@@ -16,10 +16,14 @@ PhotolibIdp 是 PhotoLib 与 Deplyt 等配套服务的统一身份认证与访�
 npm --prefix frontend ci
 npm --prefix frontend test
 npm --prefix frontend run build
-go test -race ./...
+go test -race -timeout 25m ./...
 go vet ./...
 CGO_ENABLED=0 go build -trimpath -o photolib-idp .
 ```
+
+MySQL 集成测试读取环境变量 `IDP_TEST_MYSQL_DSN`。用隔离的测试实例运行，例如
+`IDP_TEST_MYSQL_DSN='root:测试密码@tcp(127.0.0.1:3306)/' go test -race -timeout 25m ./...`。
+测试账号需能创建和删除数据库。每个测试创建独立的随机库，结束时只清理自己成功创建的库。未设置该变量时跳过 MySQL 集成测试，GitHub Actions 会启动 MySQL 8.0 运行这些测试。
 
 ---
 
@@ -43,7 +47,9 @@ curl -fsS http://127.0.0.1:8090/healthz
 | --- | --- |
 | `IDP_LISTEN_ADDR` | 本地监听地址，默认 `127.0.0.1:8090`，供同机 Caddy 或 Nginx 反向代理转发。 |
 | `IDP_PUBLIC_URL` | PhotolibIdp 的对外 HTTPS 源地址，例如 `https://auth.example.com`。 |
-| `IDP_STATE_DIR` | 状态存储目录（保存账号、应用注册、注册码、审核记录与标语设置）。systemd 默认使用 `/var/lib/photolib-idp`。 |
+| `IDP_STATE_DIR` | 原 JSON 文件和 MySQL 切换标记所在目录。systemd 默认使用 `/var/lib/photolib-idp`，其他环境默认使用 `data`。 |
+| `IDP_MYSQL_DSN` | MySQL 连接串，填写后启动时自动建表并导入旧数据。留空的旧部署仍使用本地文件。 |
+| `IDP_GEOIP_DB` | 可选的本地 GeoIP2 / GeoLite2 City `.mmdb` 文件路径。留空时使用内置国家及地区库。 |
 | `IDP_ADMIN_USERNAME` | 首次启动且尚无管理员时创建的初始管理员账号，默认 `admin`。 |
 | `IDP_ADMIN_DISPLAY_NAME` | 初始管理员显示姓名，默认 `系统管理员`。 |
 | `IDP_ADMIN_PASSWORD` | 初始管理员密码，首次启动自动创建管理员后可清空。 |
@@ -52,6 +58,55 @@ curl -fsS http://127.0.0.1:8090/healthz
 | `IDP_MAIL_TOKEN` | 在 PhotolibMail「接入应用」为 PhotolibIdp 签发的 API Token（应用标识 `photolib-idp`，允许模板 `idp.*`）。与 `IDP_MAIL_URL` 同时留空则不接入邮件，此时无法注册、也无法通过邮箱找回密码。 |
 
 ---
+
+## MySQL 部署与自动迁移
+
+建议使用 MySQL 8.0.19 或更新版本。服务使用 InnoDB、utf8mb4 和 [Go MySQL 驱动的 DSN 格式](https://github.com/go-sql-driver/mysql#dsn-data-source-name)。身份数据仍由单个服务进程管理，会话、OAuth 令牌、验证挑战与风控状态保存在内存中。请勿并行启动多个写实例或在运行期间直接修改身份表。
+
+1. **停服并备份**。保留原 `IDP_STATE_DIR`，确认原 `idp-state.json` 在该目录下。首次连接空库且找不到原文件时，服务会当作全新安装处理。
+2. **准备专用数据库和账号**。同机部署可参考下列 SQL，替换密码。使用远程数据库时请配置校验证书的 TLS 连接，例如在 DSN 后追加 `?tls=true`。
+
+   ```sql
+   CREATE DATABASE photolib_idp CHARACTER SET utf8mb4;
+   CREATE USER 'photolib_idp'@'127.0.0.1' IDENTIFIED BY '替换为独立随机密码';
+   GRANT CREATE, SELECT, INSERT, UPDATE, DELETE ON photolib_idp.* TO 'photolib_idp'@'127.0.0.1';
+   ```
+
+3. **在服务的 `.env` 中填写连接串，启动新版本**。务必保护 `.env`，不要将实际密码提交到仓库。
+
+   ```dotenv
+   IDP_MYSQL_DSN='photolib_idp:替换为独立随机密码@tcp(127.0.0.1:3306)/photolib_idp'
+   ```
+
+4. **核验迁移结果**。服务自动建表，按旧文件的 `schemaVersion` 应用升级规则，以一个事务写入设置、ID 序列、账号（含软删除记录和密码哈希）、应用和权限、注册码、注册申请及已有的本地登录日志。可在数据库中执行以下查询，将各项数量与原文件核对，再用旧账号登录，确认应用准入和日志。
+
+   ```sql
+   SELECT schema_version, revision, next_user_id, next_app_id, next_code_id, next_application_id FROM idp_state;
+   SELECT (SELECT COUNT(*) FROM idp_users) AS users_count,
+          (SELECT COUNT(*) FROM idp_apps) AS apps_count,
+          (SELECT COUNT(*) FROM idp_registration_codes) AS codes_count,
+          (SELECT COUNT(*) FROM idp_registration_applications) AS applications_count,
+          (SELECT COUNT(*) FROM idp_login_logs) AS login_count;
+   ```
+
+导入失败时数据事务回滚，已创建的空表可直接重用。先修复连接、权限或文件错误，再重启。若业务表已有记录但没有初始化元数据，程序拒绝合并。初始化完成后以 `idp_state` 中的记录为准，后续启动只读 MySQL，不重复导入、不修改原文件。目录中的 `idp-mysql.enabled` 防止误删 DSN 或接入空库后回退到旧账号。请同时备份数据库和状态目录。旧 JSON 是切换前的快照，**切换后产生的数据只能从 MySQL 恢复**。
+
+## 登录日志与 CSV
+
+管理员在 **登录日志** 中按完整账号（区分大小写）、成功或失败、起止日期筛选，点击 **查询** 后可 **导出 CSV**。日期包含首尾两天，列表和导出都按北京时间显示到秒，最新记录在前。导出包含当前条件的所有页，使用带 BOM 的 UTF-8 和 CRLF 换行，可能被表格软件识别为公式的文本会加制表符前缀。
+
+| 字段 | 含义 |
+| --- | --- |
+| 账号和登录结果 | 记录已通过同源检查、IP 限流和请求解密的密码登录尝试。匹配账号后保存用户 ID 和当时的账号名。验证失败时若未检查账号，或账号无法识别，显示“未识别”。不会保存输入的邮箱、密码、验证载荷、Cookie 或令牌。 |
+| 登录时间、IP 和地点 | 保存 UTC 时间，按客户端 IP 离线估算网络出口的地点。只信任回环代理覆盖的 `X-Real-IP`。本机、内网和未命中分别标注，代理或 VPN 可能影响估算。 |
+| 浏览器指纹摘要 | 使用独立的持久化密钥对浏览器摘要和 User-Agent 计算 HMAC。点击可展开完整摘要。缺少有效指纹时留空。不会保存原始特征、User-Agent 或设备摘要。相同指纹无法证明是同一个人。 |
+| 人机验证与难度 | 分别记录已通过、未通过或免验。难度取自服务端签发并绑定的 ALTCHA 挑战。免验或找不到对应挑战时 CSV 的难度列留空。 |
+
+日志写入失败时服务记录错误，成功登录必须先写入审计才能签发会话。MySQL 模式的日志独立保存在 `idp_login_logs`，不会随身份数据更新重写。请按组织的保留期限安排归档和清理，妥善保护备份和 CSV。本地兼容模式在 `idp-login-logs.json` 中保留最近 1,000 条，首次切换 MySQL 时一并导入。旧版本从未记录的登录历史无法补录。
+
+管理员接口 `GET /api/v1/login-logs` 每页 30 条，将响应中的 `nextBefore` 作为下一页的 `before`。导出接口 `GET /api/v1/login-logs/export.csv` 忽略分页参数。两者均支持 `username`、`status=success|failure`、`from=YYYY-MM-DD` 和 `to=YYYY-MM-DD`。
+
+内置国家及地区数据由 [iploc](https://github.com/phuslu/iploc) 提供，随依赖版本更新。This product includes IP2Location LITE data available from [IP2Location](https://www.ip2location.com/). 如需省市信息，配置本地 [GeoLite2 City 或 GeoIP2 City](https://github.com/oschwald/geoip2-golang) 数据库，更新文件后重启。查询优先使用中文地名，无匹配时回退到国家或地区。服务不会将 IP 发给第三方。
 
 ## 密码请求保护与升级
 
@@ -249,7 +304,7 @@ PhotolibIdp 不直接连接 SMTP，而是调用 PhotolibMail 的统一发信接�
 
 ### 状态文件结构版本
 
-`idp-state.json` 带有 `schemaVersion` 字段。新版本程序启动时会自动把旧文件升级并保存一次（升级前请照常备份状态目录）：
+`idp-state.json` 带有 `schemaVersion` 字段。本地模式启动时升级旧文件并保存一次。迁移至 MySQL 时同一升级规则在内存中执行，原文件保持不变。
 
 - **1 → 2**：引入学号与按应用下发信息。已注册应用保留原先的下发内容（邮箱、手机号、企业微信），其中 Client ID 为 `photolib` 的应用额外获得学号读取与补录权限；Deplyt 等其他应用的令牌响应保持不变。
 

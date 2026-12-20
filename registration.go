@@ -273,7 +273,6 @@ func (s *idpStore) handleCreateCode(w http.ResponseWriter, r *http.Request, admi
 	}
 	s.state.Codes[id] = created
 	if err := s.persistLocked(); err != nil {
-		delete(s.state.Codes, id)
 		writeError(w, http.StatusInternalServerError, "INTERNAL_ERROR", "无法保存注册码")
 		return
 	}
@@ -523,7 +522,6 @@ func (s *idpStore) handlePublicRegister(limiter *keyRateLimiter) http.HandlerFun
 			return
 		}
 
-		previousCode := *matched
 		matched.UsedCount++
 		matched.Version++
 		matched.UpdatedAt = now
@@ -546,9 +544,6 @@ func (s *idpStore) handlePublicRegister(limiter *keyRateLimiter) http.HandlerFun
 		}
 		s.state.Applications[appID] = application
 		if err := s.persistLocked(); err != nil {
-			delete(s.state.Applications, appID)
-			s.state.Codes[previousCode.ID] = previousCode
-			s.state.NextApplicationID--
 			writeError(w, http.StatusInternalServerError, "INTERNAL_ERROR", "无法保存注册申请")
 			return
 		}

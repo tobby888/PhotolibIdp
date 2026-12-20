@@ -377,7 +377,6 @@ func (s *idpStore) handleCreateApp(w http.ResponseWriter, r *http.Request, _ use
 	}
 	s.state.Apps[id] = app
 	if err := s.persistLocked(); err != nil {
-		delete(s.state.Apps, id)
 		writeError(w, http.StatusInternalServerError, "INTERNAL_ERROR", "无法保存应用注册信息")
 		return
 	}
@@ -555,11 +554,11 @@ func (s *idpStore) handleUpdateApp(w http.ResponseWriter, r *http.Request, _ use
 	app.Version++
 	app.UpdatedAt = s.now()
 	s.state.Apps[id] = app
-	s.revokeAppTokensLocked(app.ClientID, &prevApp, &app)
 	if err := s.persistLocked(); err != nil {
 		writeError(w, http.StatusInternalServerError, "INTERNAL_ERROR", "无法保存应用修改")
 		return
 	}
+	s.revokeAppTokensLocked(app.ClientID, &prevApp, &app)
 	writeOK(w, app.view())
 }
 
@@ -604,11 +603,11 @@ func (s *idpStore) handleDeleteApp(w http.ResponseWriter, r *http.Request, _ use
 		writeError(w, http.StatusNotFound, "RESOURCE_NOT_FOUND", "应用不存在")
 		return
 	}
-	s.revokeAppTokensLocked(app.ClientID, nil, nil)
 	delete(s.state.Apps, id)
 	if err := s.persistLocked(); err != nil {
 		writeError(w, http.StatusInternalServerError, "INTERNAL_ERROR", "无法删除应用")
 		return
 	}
+	s.revokeAppTokensLocked(app.ClientID, nil, nil)
 	writeOK(w, nil)
 }

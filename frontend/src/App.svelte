@@ -4,6 +4,7 @@
   import Applications from './Applications.svelte'
   import ForgotPassword from './ForgotPassword.svelte'
   import LoginForm from './LoginForm.svelte'
+  import LoginLogs from './LoginLogs.svelte'
   import PasswordInput from './PasswordInput.svelte'
   import Register from './Register.svelte'
   import RegistrationCodes from './RegistrationCodes.svelte'
@@ -21,6 +22,7 @@
     { id: 'apps', label: '应用注册与准入' },
     { id: 'codes', label: '注册码' },
     { id: 'reviews', label: '注册审核' },
+    { id: 'login-logs', label: '登录日志' },
     { id: 'settings', label: '标语与个人安全' },
   ]
   const memberSections = [
@@ -391,6 +393,8 @@
           <RegistrationCodes onExpired={expire} />
         {:else if user.admin && active.id === 'reviews'}
           <RegistrationReview onExpired={expire} />
+        {:else if user.admin && active.id === 'login-logs'}
+          <LoginLogs onExpired={expire} />
         {:else if !user.admin && active.id === 'apps'}
           <section class="panel">
             <div class="panel-heading">

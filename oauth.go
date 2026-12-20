@@ -557,13 +557,11 @@ func (s *idpStore) handleAppFillStudentID(w http.ResponseWriter, r *http.Request
 		writeError(w, http.StatusConflict, "DUPLICATE_RESOURCE", "这个学号已登记在其他账号名下，请核对后重试或联系管理员")
 		return
 	}
-	previous := user
 	user.StudentID = studentID
 	user.Version++
 	user.UpdatedAt = s.now()
 	s.state.Users[id] = user
 	if err := s.persistLocked(); err != nil {
-		s.state.Users[id] = previous
 		writeError(w, http.StatusInternalServerError, "INTERNAL_ERROR", "无法保存学号")
 		return
 	}
