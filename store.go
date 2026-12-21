@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -233,6 +234,39 @@ type persistentState struct {
 	Applications      map[int64]registrationApplication `json:"applications"`
 }
 
+// The committed copy must not share writable slices or maps with a handler.
+// In particular, deleting users edits application access lists in place.
+func (s persistentState) clone() persistentState {
+	s.Users = maps.Clone(s.Users)
+	s.Apps = maps.Clone(s.Apps)
+	s.Codes = maps.Clone(s.Codes)
+	s.Applications = maps.Clone(s.Applications)
+	for id, app := range s.Apps {
+		app.RedirectURIs = slices.Clone(app.RedirectURIs)
+		app.AllowedUserIDs = slices.Clone(app.AllowedUserIDs)
+		app.Claims = slices.Clone(app.Claims)
+		app.Permissions = slices.Clone(app.Permissions)
+		app.DefaultPermissions = slices.Clone(app.DefaultPermissions)
+		app.UserPermissions = maps.Clone(app.UserPermissions)
+		for userID, perms := range app.UserPermissions {
+			app.UserPermissions[userID] = slices.Clone(perms)
+		}
+		s.Apps[id] = app
+	}
+	for id, code := range s.Codes {
+		code.AllowedAppIDs = slices.Clone(code.AllowedAppIDs)
+		s.Codes[id] = code
+	}
+	for id, application := range s.Applications {
+		if application.ReviewedAt != nil {
+			reviewed := *application.ReviewedAt
+			application.ReviewedAt = &reviewed
+			s.Applications[id] = application
+		}
+	}
+	return s
+}
+
 type webSession struct {
 	UserID    int64
 	ExpiresAt time.Time
@@ -260,6 +294,9 @@ type idpStore struct {
 	path          string
 	origin        string
 	state         persistentState
+	committed     persistentState
+	mysql         *mysqlStorage
+	audit         loginAudit
 	sessions      map[string]webSession
 	grants        map[string]authGrant
 	accessTokens  map[string]issuedToken
@@ -306,69 +343,116 @@ func openStore(cfg config) (*idpStore, error) {
 	if cfg.mailURL != "" {
 		store.mailer = newPhotolibMailClient(cfg.mailURL, cfg.mailToken)
 	}
-	data, err := os.ReadFile(store.path)
-	if errors.Is(err, os.ErrNotExist) {
-		store.state = persistentState{
-			SchemaVersion:     currentSchemaVersion,
-			NextUserID:        1,
-			NextAppID:         1,
-			NextCodeID:        1,
-			NextApplicationID: 1,
-			Settings:          siteSettings{Slogan: defaultSlogan, UpdatedAt: store.now()},
-			Users:             make(map[int64]userAccount),
-			Apps:              make(map[int64]registeredApp),
-			Codes:             make(map[int64]registrationCode),
-			Applications:      make(map[int64]registrationApplication),
-		}
-	} else if err != nil {
-		return nil, err
-	} else {
-		if err := json.Unmarshal(data, &store.state); err != nil {
-			return nil, fmt.Errorf("invalid PhotolibIdp state file: %w", err)
-		}
-		if store.state.Users == nil {
-			store.state.Users = make(map[int64]userAccount)
-		}
-		if store.state.Apps == nil {
-			store.state.Apps = make(map[int64]registeredApp)
-		}
-		if store.state.Codes == nil {
-			store.state.Codes = make(map[int64]registrationCode)
-		}
-		if store.state.Applications == nil {
-			store.state.Applications = make(map[int64]registrationApplication)
-		}
-		if strings.TrimSpace(store.state.Settings.Slogan) == "" {
-			store.state.Settings.Slogan = defaultSlogan
-		}
-		migrated, err := migrateState(&store.state)
-		if err != nil {
-			return nil, err
-		}
-		if migrated {
-			if err := store.persistLocked(); err != nil {
-				return nil, fmt.Errorf("persist migrated PhotolibIdp state: %w", err)
-			}
-		}
-	}
-	if err := store.bootstrapAdmin(cfg); err != nil {
+	store.audit.path = filepath.Join(cfg.stateDir, "idp-login-logs.json")
+	if err := store.openStorage(cfg); err != nil {
+		store.close()
 		return nil, err
 	}
 	return store, nil
 }
 
-func (s *idpStore) bootstrapAdmin(cfg config) error {
+func (s *idpStore) close() {
+	if s.mysql != nil {
+		s.mysql.db.Close()
+	}
+	if s.audit.city != nil {
+		s.audit.city.Close()
+	}
+}
+
+func (s *idpStore) openStorage(cfg config) error {
+	if err := s.audit.openCityDB(cfg.geoIPDB); err != nil {
+		return err
+	}
+	// Once the database has become authoritative, a missing DSN or an empty
+	// replacement database must not silently resurrect the old credentials.
+	marker := filepath.Join(cfg.stateDir, "idp-mysql.enabled")
+	_, err := os.Stat(marker)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	marked := err == nil
+	if cfg.mysqlDSN != "" {
+		s.mysql, err = openMySQL(cfg.mysqlDSN)
+		if err != nil {
+			return err
+		}
+		if err := s.mysql.load(&s.state, &s.audit); err != nil {
+			return fmt.Errorf("load PhotolibIdp MySQL database: %w", err)
+		}
+	}
+	importing := s.mysql != nil && s.mysql.revision == 0
+	if s.mysql == nil || importing {
+		if marked {
+			return errors.New("this state directory already uses MySQL. Check IDP_MYSQL_DSN and restore the initialized database")
+		}
+		if err := s.loadJSON(); err != nil {
+			return err
+		}
+		if err := s.audit.loadFile(); err != nil {
+			return err
+		}
+	}
+	if !importing {
+		s.committed = s.state.clone()
+	}
+	migrated, err := migrateState(&s.state)
+	if err != nil {
+		return err
+	}
+	created, err := s.bootstrapAdmin(cfg)
+	if err != nil {
+		return err
+	}
+	if importing || migrated || created {
+		if err := s.persistLocked(); err != nil {
+			return fmt.Errorf("initialize PhotolibIdp state: %w", err)
+		}
+	}
+	if importing {
+		s.logger.Info("initialized MySQL storage", "users", len(s.state.Users), "apps", len(s.state.Apps),
+			"codes", len(s.state.Codes), "applications", len(s.state.Applications), "loginLogs", len(s.audit.entries))
+		s.audit.entries = nil
+	}
+	if s.mysql != nil && !marked {
+		return writeAtomic(marker, []byte("MySQL is authoritative. Keep IDP_MYSQL_DSN configured.\n"))
+	}
+	return nil
+}
+
+func (s *idpStore) loadJSON() error {
+	data, err := os.ReadFile(s.path)
+	if errors.Is(err, os.ErrNotExist) {
+		s.state.SchemaVersion = currentSchemaVersion
+		s.state.Settings.UpdatedAt = s.now()
+	} else if err != nil {
+		return err
+	} else {
+		if err := json.Unmarshal(data, &s.state); err != nil {
+			return fmt.Errorf("invalid PhotolibIdp state file: %w", err)
+		}
+		if s.state.Users == nil && s.state.Apps == nil && s.state.SchemaVersion == 0 {
+			return errors.New("unrecognized PhotolibIdp state file")
+		}
+	}
+	if strings.TrimSpace(s.state.Settings.Slogan) == "" {
+		s.state.Settings.Slogan = defaultSlogan
+	}
+	return s.state.prepareCollections()
+}
+
+func (s *idpStore) bootstrapAdmin(cfg config) (bool, error) {
 	for _, u := range s.state.Users {
 		if !u.Deleted && u.Admin && u.Enabled {
-			return nil
+			return false, nil
 		}
 	}
 	if cfg.adminPassword == "" {
-		return nil
+		return false, nil
 	}
 	hash, err := bcrypt.GenerateFromPassword([]byte(cfg.adminPassword), bcrypt.DefaultCost)
 	if err != nil {
-		return err
+		return false, err
 	}
 	now := s.now()
 	id := s.state.NextUserID
@@ -386,15 +470,30 @@ func (s *idpStore) bootstrapAdmin(cfg config) error {
 		CreatedAt:          now,
 		UpdatedAt:          now,
 	}
-	return s.persistLocked()
+	return true, nil
 }
 
 func (s *idpStore) persistLocked() error {
-	data, err := json.MarshalIndent(s.state, "", "  ")
+	var err error
+	if s.mysql != nil {
+		err = s.mysql.save(&s.state, &s.committed, &s.audit)
+	} else {
+		var data []byte
+		if data, err = json.MarshalIndent(s.state, "", "  "); err == nil {
+			err = writeAtomic(s.path, data)
+		}
+	}
 	if err != nil {
+		s.state = s.committed.clone()
+		s.logger.Error("cannot persist PhotolibIdp state", "error", err)
 		return err
 	}
-	dir := filepath.Dir(s.path)
+	s.committed = s.state.clone()
+	return nil
+}
+
+func writeAtomic(path string, data []byte) error {
+	dir := filepath.Dir(path)
 	file, err := os.CreateTemp(dir, ".idp-state-*")
 	if err != nil {
 		return err
@@ -406,7 +505,7 @@ func (s *idpStore) persistLocked() error {
 	if err := errors.Join(writeErr, syncErr, closeErr); err != nil {
 		return fmt.Errorf("persist PhotolibIdp state: %w", err)
 	}
-	if err := os.Rename(file.Name(), s.path); err != nil {
+	if err := os.Rename(file.Name(), path); err != nil {
 		return err
 	}
 	if runtime.GOOS == "windows" {

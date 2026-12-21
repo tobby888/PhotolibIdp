@@ -48,6 +48,14 @@ assert.ok(reset.initialPassword && reset.initialPassword !== member.initialPassw
 await passwordRequest('change', { oldPassword: password, newPassword })
 await assert.rejects(login(password), { status: 401 })
 assert.equal((await login(newPassword)).user.username, username)
+const history = await (await fetch('/api/v1/login-logs?username=admin', {})).json()
+assert.deepEqual(history.data.items.map(e => e.result), ['SUCCESS', 'INVALID_CREDENTIALS', 'SUCCESS'])
+const digest = history.data.items[0].browserFingerprint
+assert.match(digest, /^[\w-]{43}$/)
+assert.ok(history.data.items.every(e => e.browserFingerprint === digest && e.altchaCost === 10000))
+const csv = await (await fetch('/api/v1/login-logs/export.csv?status=success', {})).text()
+assert.equal(csv.trim().split('\r\n').length, 3)
+assert.ok(csv.includes(digest) && !csv.includes(password) && !csv.includes(newPassword))
 const temporary = await passwordRequest('login', {
   username: member.user.username, password: reset.initialPassword, altcha: await proof('login', 5000),
 })
@@ -56,3 +64,4 @@ const changed = await passwordRequest('initial', {
   initialPassword: reset.initialPassword, newPassword, altcha: await proof('initial'),
 })
 assert.equal(changed.mustChangePassword, false)
+assert.equal((await fetch('/api/v1/login-logs/export.csv', {})).status, 403)

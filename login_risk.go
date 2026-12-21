@@ -67,10 +67,14 @@ func newLoginRisk() *loginRisk {
 }
 
 func (p *loginRisk) digest(kind, value string) string {
+	return keyedDigest(p.secret, kind, value)
+}
+
+func keyedDigest(key []byte, kind, value string) string {
 	if value == "" {
 		return ""
 	}
-	mac := hmac.New(sha256.New, p.secret)
+	mac := hmac.New(sha256.New, key)
 	mac.Write([]byte(kind + "\n" + value))
 	return base64.RawURLEncoding.EncodeToString(mac.Sum(nil))
 }

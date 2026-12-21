@@ -395,11 +395,9 @@ func (s *idpStore) handleCommitStudentIDImport(w http.ResponseWriter, r *http.Re
 		})
 		return
 	}
-	previous := make(map[int64]userAccount, len(changes))
 	now := s.now()
 	for id, studentID := range changes {
 		u := s.state.Users[id]
-		previous[id] = u
 		u.StudentID = studentID
 		u.Version++
 		u.UpdatedAt = now
@@ -407,9 +405,6 @@ func (s *idpStore) handleCommitStudentIDImport(w http.ResponseWriter, r *http.Re
 	}
 	if len(changes) > 0 {
 		if err := s.persistLocked(); err != nil {
-			for id, u := range previous {
-				s.state.Users[id] = u
-			}
 			writeError(w, http.StatusInternalServerError, "INTERNAL_ERROR", "无法保存学号，本次没有写入任何数据")
 			return
 		}

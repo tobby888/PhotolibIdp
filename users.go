@@ -18,6 +18,7 @@ import (
 var (
 	errLoginRateLimited = errors.New("登录尝试过于频繁，请稍后再试")
 	errAltchaRequired   = errors.New("请先完成安全验证")
+	errAccountDisabled  = errors.New("该账号已被停用，请联系管理员")
 	usernamePattern     = regexp.MustCompile(`^[A-Za-z0-9_.-]{3,64}$`)
 	wecomPattern        = regexp.MustCompile(`^[A-Za-z0-9_@.-]{0,64}$`)
 	emailPattern        = regexp.MustCompile(`^[^\s@]+@[^\s@]+\.[^\s@]+$`)
@@ -151,7 +152,7 @@ func (s *idpStore) revokeUserSessionsLocked(userID int64) {
 	}
 }
 
-func (s *idpStore) authenticate(identifier, password string, exemptUserID int64) (userAccount, error) {
+func (s *idpStore) authenticate(identifier, password string, exemptUserID int64, entry *loginLog) (userAccount, error) {
 	cleaned := cleanUsername(identifier)
 	email := cleanEmail(identifier)
 	s.mu.Lock()
@@ -173,6 +174,11 @@ func (s *idpStore) authenticate(identifier, password string, exemptUserID int64)
 	if exemptUserID != 0 && (len(candidates) != 1 || candidates[0].ID != exemptUserID) {
 		return userAccount{}, errAltchaRequired
 	}
+	// Keep the canonical account, never the submitted identifier (it may
+	// be a private email address or even a password typed into the wrong box).
+	if len(candidates) == 1 {
+		entry.UserID, entry.Username = candidates[0].ID, candidates[0].Username
+	}
 
 	// The username and e-mail of one account share a budget across IPs.
 	// Unknown identifiers also have a budget and still use the dummy hash.
@@ -190,7 +196,7 @@ func (s *idpStore) authenticate(identifier, password string, exemptUserID int64)
 	for _, candidate := range candidates {
 		if bcrypt.CompareHashAndPassword([]byte(candidate.PasswordHash), []byte(password)) == nil {
 			if !candidate.Enabled {
-				return userAccount{}, errors.New("该账号已被停用，请联系管理员")
+				return userAccount{}, errAccountDisabled
 			}
 			return candidate, nil
 		}
@@ -282,6 +288,14 @@ func (s *idpStore) handleLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	signals := s.risk.signals(r, req.Fingerprints)
+	entry := s.audit.attempt(r, req.Fingerprints)
+	// Only record same-origin, IP-limited, successfully decrypted attempts.
+	// Successful logins must be persisted before we issue a session.
+	defer func() {
+		if entry.Result != "SUCCESS" {
+			s.recordLogin(entry)
+		}
+	}()
 	var exemptUserID int64
 	if req.Altcha == "" {
 		exemptUserID = s.risk.takeExemption(signals, s.now())
@@ -289,29 +303,44 @@ func (s *idpStore) handleLogin(w http.ResponseWriter, r *http.Request) {
 			invalidAltcha(w)
 			return
 		}
-	} else if !s.requireAltcha(w, r, "login", req.verificationFields) {
-		return
+		entry.Verification = "EXEMPT"
+	} else {
+		var ok bool
+		entry.AltchaCost, ok = s.verifyAltcha(r, "login", req.verificationFields)
+		if !ok {
+			invalidAltcha(w)
+			return
+		}
+		entry.Verification = "VERIFIED"
 	}
 	// Only charge the risk budget for attempts with a proof or exemption.
 	if req.Website != "" {
+		entry.Result = "HONEYPOT"
 		s.risk.failed(signals, s.now(), failureStep)
 		invalidAltcha(w)
 		return
 	}
 	if strings.TrimSpace(req.Username) == "" || req.Password == "" {
+		entry.Result = "INVALID_INPUT"
 		writeError(w, http.StatusBadRequest, "VALIDATION_ERROR", "请输入账号或邮箱以及密码")
 		return
 	}
-	user, err := s.authenticate(req.Username, req.Password, exemptUserID)
+	user, err := s.authenticate(req.Username, req.Password, exemptUserID, &entry)
 	if errors.Is(err, errAltchaRequired) {
+		entry.Verification = "REJECTED"
 		invalidAltcha(w)
 		return
 	}
 	if err != nil {
 		s.risk.failed(signals, s.now(), 1)
 		if errors.Is(err, errLoginRateLimited) {
+			entry.Result = "RATE_LIMITED"
 			writeError(w, http.StatusTooManyRequests, "RATE_LIMITED", err.Error())
 			return
+		}
+		entry.Result = "INVALID_CREDENTIALS"
+		if errors.Is(err, errAccountDisabled) {
+			entry.Result = "DISABLED"
 		}
 		writeError(w, http.StatusUnauthorized, "UNAUTHORIZED", err.Error())
 		return
@@ -322,7 +351,15 @@ func (s *idpStore) handleLogin(w http.ResponseWriter, r *http.Request) {
 	current := s.state.Users[user.ID]
 	if !current.Enabled || current.Deleted || current.PasswordHash != user.PasswordHash {
 		s.mu.Unlock()
+		entry.Result = "ACCOUNT_CHANGED"
 		writeError(w, http.StatusUnauthorized, "UNAUTHORIZED", "账号状态已变更，请重新登录")
+		return
+	}
+	entry.Result = "SUCCESS"
+	entry.UserID, entry.Username = current.ID, current.Username
+	if !s.recordLogin(entry) {
+		s.mu.Unlock()
+		writeError(w, http.StatusServiceUnavailable, "SERVICE_UNAVAILABLE", "暂时无法完成登录，请稍后重试")
 		return
 	}
 	s.createSessionLocked(w, current.ID)
@@ -441,14 +478,12 @@ func (s *idpStore) changeOwnPassword(w http.ResponseWriter, user userAccount, pa
 // device trust. In particular, other sessions using an initial password must
 // not gain full access when the owner finishes setting their new password.
 func (s *idpStore) replacePasswordLocked(user userAccount, hash []byte, temporary bool) (userAccount, error) {
-	previous := user
 	user.PasswordHash = string(hash)
 	user.MustChangePassword = temporary
 	user.Version++
 	user.UpdatedAt = s.now()
 	s.state.Users[user.ID] = user
 	if err := s.persistLocked(); err != nil {
-		s.state.Users[user.ID] = previous
 		return userAccount{}, err
 	}
 	s.dropPasswordResetsLocked(user.ID)
@@ -567,7 +602,6 @@ func (s *idpStore) handleCreateUser(w http.ResponseWriter, r *http.Request, _ us
 	}
 	s.state.Users[id] = created
 	if err := s.persistLocked(); err != nil {
-		delete(s.state.Users, id)
 		s.mu.Unlock()
 		writeError(w, http.StatusInternalServerError, "INTERNAL_ERROR", "无法保存账号")
 		return
@@ -686,13 +720,13 @@ func (s *idpStore) handleUpdateUser(w http.ResponseWriter, r *http.Request, _ us
 	existing.Version++
 	existing.UpdatedAt = s.now()
 	s.state.Users[id] = existing
-	if !existing.Enabled {
-		s.revokeUserSessionsLocked(id)
-	}
 	if err := s.persistLocked(); err != nil {
 		s.mu.Unlock()
 		writeError(w, http.StatusInternalServerError, "INTERNAL_ERROR", "无法保存账号更改")
 		return
+	}
+	if !existing.Enabled {
+		s.revokeUserSessionsLocked(id)
 	}
 	s.mu.Unlock()
 	writeOK(w, existing.view())
@@ -721,13 +755,13 @@ func (s *idpStore) handleToggleUser(enabled bool) func(http.ResponseWriter, *htt
 		existing.Version++
 		existing.UpdatedAt = s.now()
 		s.state.Users[id] = existing
-		if !enabled {
-			s.revokeUserSessionsLocked(id)
-		}
 		if err := s.persistLocked(); err != nil {
 			s.mu.Unlock()
 			writeError(w, http.StatusInternalServerError, "INTERNAL_ERROR", "无法保存状态")
 			return
+		}
+		if !enabled {
+			s.revokeUserSessionsLocked(id)
 		}
 		s.mu.Unlock()
 		writeOK(w, existing.view())
@@ -816,12 +850,12 @@ func (s *idpStore) handleDeleteUser(w http.ResponseWriter, r *http.Request, curr
 			s.state.Apps[appID] = app
 		}
 	}
-	s.revokeUserSessionsLocked(id)
 	if err := s.persistLocked(); err != nil {
 		s.mu.Unlock()
 		writeError(w, http.StatusInternalServerError, "INTERNAL_ERROR", "无法删除账号")
 		return
 	}
+	s.revokeUserSessionsLocked(id)
 	s.mu.Unlock()
 	writeOK(w, nil)
 }

@@ -12,6 +12,17 @@ jobs:
   build:
     name: Build and test PhotolibIdp
     runs-on: ubuntu-latest
+    services:
+      mysql:
+        image: mysql:8.0
+        env:
+          MYSQL_ROOT_PASSWORD: photolib-ci
+          MYSQL_ROOT_HOST: '%'
+        ports:
+          - 3306/tcp
+        options: >-
+          --health-cmd="mysqladmin ping -h 127.0.0.1 -uroot -pphotolib-ci"
+          --health-interval=5s --health-timeout=5s --health-retries=25
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -25,7 +36,9 @@ jobs:
       - run: npm --prefix frontend ci
       - run: npm --prefix frontend test
       - run: npm --prefix frontend run build
-      - run: go test -race ./...
+      - run: go test -race -timeout 25m ./...
+        env:
+          IDP_TEST_MYSQL_DSN: root:photolib-ci@tcp(127.0.0.1:${{ job.services.mysql.ports['3306'] }})/
       - run: go vet ./...
       - run: CGO_ENABLED=0 go build -trimpath -o photolib-idp .
       - uses: actions/upload-artifact@v4

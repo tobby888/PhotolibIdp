@@ -148,7 +148,11 @@ func TestAdminLoginSloganAndAccountLifecycle(t *testing.T) {
 
 func TestRegistrationCodeApplicationAndAppAccessOAuthFlow(t *testing.T) {
 	store, handler := newTestServer(t)
+	testRegistrationAndOAuth(t, store, handler)
+}
 
+func testRegistrationAndOAuth(t *testing.T, store *idpStore, handler http.Handler) {
+	t.Helper()
 	rec, _ := requestLogin(t, handler, "admin", "AdminPass123")
 	adminCookie := rec.Result().Cookies()[0]
 

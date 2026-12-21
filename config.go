@@ -15,6 +15,8 @@ type config struct {
 	listenAddr       string
 	publicOrigin     string
 	stateDir         string
+	mysqlDSN         string
+	geoIPDB          string
 	adminUsername    string
 	adminDisplayName string
 	adminPassword    string
@@ -73,6 +75,8 @@ func parseConfig(values map[string]string) (config, error) {
 		listenAddr:       addr,
 		publicOrigin:     origin,
 		stateDir:         stateDir,
+		mysqlDSN:         strings.TrimSpace(values["IDP_MYSQL_DSN"]),
+		geoIPDB:          strings.TrimSpace(values["IDP_GEOIP_DB"]),
 		adminUsername:    adminUser,
 		adminDisplayName: adminName,
 		adminPassword:    strings.Trim(values["IDP_ADMIN_PASSWORD"], `'"`),

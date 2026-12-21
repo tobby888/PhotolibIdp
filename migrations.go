@@ -2,14 +2,42 @@ package main
 
 import (
 	"fmt"
+	"math"
 	"slices"
 	"strings"
 )
 
-// currentSchemaVersion is the layout of idp-state.json this binary writes.
-//
-// PhotolibIdp keeps its state in one JSON document rather than a SQL database, so schema
-// changes are applied by numbered, idempotent steps when the state file is opened. A file
+// Older exports may omit an unused collection or its sequence. Never reuse
+// an allocated ID, including one still referenced by a deleted account.
+func (s *persistentState) prepareCollections() error {
+	if err := prepareCollection("users", &s.Users, &s.NextUserID, func(u userAccount) int64 { return u.ID }); err != nil {
+		return err
+	}
+	if err := prepareCollection("apps", &s.Apps, &s.NextAppID, func(a registeredApp) int64 { return a.ID }); err != nil {
+		return err
+	}
+	if err := prepareCollection("codes", &s.Codes, &s.NextCodeID, func(c registrationCode) int64 { return c.ID }); err != nil {
+		return err
+	}
+	return prepareCollection("applications", &s.Applications, &s.NextApplicationID, func(a registrationApplication) int64 { return a.ID })
+}
+
+func prepareCollection[T any](name string, entries *map[int64]T, next *int64, id func(T) int64) error {
+	if *entries == nil {
+		*entries = make(map[int64]T)
+	}
+	*next = max(1, *next)
+	for key, item := range *entries {
+		if key <= 0 || key == math.MaxInt64 || key != id(item) {
+			return fmt.Errorf("invalid or inconsistent ID in %s at key %d", name, key)
+		}
+		*next = max(*next, key+1)
+	}
+	return nil
+}
+
+// currentSchemaVersion is the logical data version shared by JSON and MySQL.
+// Numbered, idempotent steps also run before the first SQL import. A file
 // without "schemaVersion" predates versioning and is treated as version 1.
 //
 //	1 → 2  student IDs (userAccount.StudentID) and per-application claim release

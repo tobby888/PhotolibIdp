@@ -31,6 +31,7 @@ func run(logger *slog.Logger) error {
 	if err != nil {
 		return err
 	}
+	defer store.close()
 	store.logger = logger
 	if store.mailer == nil {
 		logger.Warn("IDP_MAIL_URL is not set: registration e-mail verification and password reset by e-mail are unavailable")
@@ -116,6 +117,8 @@ func newServerHandler(store *idpStore) (http.Handler, error) {
 	mux.HandleFunc("POST /api/v1/oauth/authorize", store.requireAuth(false, store.handleApproveAuthorize))
 
 	// Administrator management endpoints
+	mux.HandleFunc("GET /api/v1/login-logs", store.requireAuth(true, store.handleListLoginLogs))
+	mux.HandleFunc("GET /api/v1/login-logs/export.csv", store.requireAuth(true, store.handleExportLoginLogs))
 	mux.HandleFunc("PUT /api/v1/settings", store.requireAuth(true, store.handleUpdateSettings))
 	mux.HandleFunc("GET /api/v1/users", store.requireAuth(true, store.handleListUsers))
 	mux.HandleFunc("POST /api/v1/users", store.requireAuth(true, store.handleCreateUser))
