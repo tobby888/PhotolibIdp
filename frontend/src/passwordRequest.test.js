@@ -21,8 +21,18 @@ test('each build produces distinct password programs', async () => {
 test('the VM encrypts only the selected fields, bound to origin, method, path and challenge', async t => {
   const password = '摄影会员 12345!'
   const username = 'member@example.test'
+  const model = 'Test Device 123'
+  const quota = 128 * 1024 ** 3
+  const nav = { userAgent: 'Test Browser', languages: ['zh-CN'], platform: 'Test OS', hardwareConcurrency: 8 }
+  t.mock.getter(globalThis, 'navigator', () => nav)
+  const basic = await collectFingerprints(globalThis)
+  nav.userAgentData = { getHighEntropyValues: async () => ({ model, architecture: 'arm', bitness: '64' }) }
+  nav.storage = { estimate: async () => ({ quota }) }
   const fingerprints = await collectFingerprints(globalThis)
-  assert.ok(fingerprints.browser && fingerprints.device)
+  assert.deepEqual(Object.keys(fingerprints).sort(), ['browser', 'device'])
+  assert.equal(fingerprints.browser, basic.browser)
+  assert.notEqual(fingerprints.device, basic.device)
+  for (const digest of Object.values(fingerprints)) assert.match(digest, /^[\w-]{43}$/)
   const cases = [
     ['policy', 'POST', '/api/v1/auth/login-policy', { fingerprints }],
     ['altcha', 'POST', '/api/v1/auth/altcha-challenge', { purpose: 'login', fingerprints }],
@@ -55,7 +65,7 @@ test('the VM encrypts only the selected fields, bound to origin, method, path an
         assert.equal(options.referrerPolicy, 'strict-origin')
         assert.notEqual(options.referrer, '') // An empty referrer also makes WebKit send Origin: null.
         assert.equal(options.cache, 'no-store')
-        for (const secret of [password, fingerprints.browser, fingerprints.device]) {
+        for (const secret of [password, fingerprints.browser, fingerprints.device, model, quota]) {
           assert.ok(!JSON.stringify([url, options.headers, options.body]).includes(secret))
         }
         if (url === '/api/v1/auth/password-challenge') {

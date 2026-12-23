@@ -49,7 +49,7 @@
     <button type="submit" class="button primary" disabled={busy || !ready}>登录</button>
     <a class="button" href="#register">有注册码？申请注册账号</a>
   </div>
-  <p class="form-hint">本站加密传输浏览器和设备特征摘要，用于识别常用设备。为保障账号安全，登录日志会记录时间、IP 及估算地点、浏览器指纹摘要、验证难度和登录结果。</p>
+  <p class="form-hint">为识别常用设备，浏览器会在本地根据设备型号、CPU、内存、显卡、屏幕和本站存储配额等可用信息生成设备指纹，仅加密传输浏览器和设备指纹摘要。登录日志记录时间、IP 及估算地点、浏览器指纹摘要、验证难度和登录结果。</p>
 </form>
 
 <style>
