@@ -25,9 +25,18 @@
 
   let path
 
-  // Two crossings in each direction, with three climbs per circuit. The
-  // different frequencies keep the return trip off the outbound path.
-  function pose(t) {
+  function pose(time) {
+    // One clock drives both travel and flapping. At the slowest point the
+    // wings are mid-stroke, so they never linger flat while the body moves.
+    const phase = time - .2 * Math.sin(2 * time)
+    const beat = 18 * phase + Math.PI / 2
+    const lift = -Math.cos(beat)
+    const fold = 40 + 30 * lift
+    const tipLag = 14 * Math.sin(beat)
+
+    // Ease through both reversals of a slow stroke. At full speed momentum
+    // carries the body through the turn without a stutter on every beat.
+    const t = phase - .016 * Math.cos(time) ** 2 * Math.sin(2 * beat)
     const sweep = 2 * t + .3 * Math.sin(3 * t)
     const climb = 3 * t - .5
     const x = Math.sin(sweep)
@@ -35,14 +44,6 @@
     const heading = (46 - 14 * Math.cos(climb)) * Math.cos(sweep + .22)
     const size = .74 - .27 * x * x + .04 * Math.cos(t)
 
-    // Integrate a smooth cadence instead of changing the playback rate.
-    // Each six-second phrase goes from 1/3 to 2 beats/s and back, ending
-    // with open wings after seven full strokes.
-    const beat = 14 * t - 5 * Math.sin(2 * t)
-    const effort = .75 + .25 * Math.sin(t) ** 2
-    const lift = effort * Math.sin(beat)
-    const fold = 9 + effort * (21 - 39 * Math.cos(beat))
-    const tipLag = 18 * lift
     const pitch = 26 - 13 * Math.cos(climb) + 5 * lift
     const bank = 26 * x + 6 * Math.sin(5 * t)
     return {
