@@ -38,11 +38,6 @@ pre { white-space: pre-wrap; overflow-wrap: anywhere; background: #f6f7fa; paddi
 .brand small { display: block; font-size: .76rem; font-weight: 500; letter-spacing: 0; color: var(--muted); }
 .sidebar .brand small { color: #cbd5e0; }
 .login-actions { display: flex; flex-wrap: wrap; gap: .55rem; align-items: center; }
-.login { min-height: 100dvh; display: grid; align-items: center; justify-items: center; padding: 22px; background: radial-gradient(ellipse at 55% 0%, #dbeafe, #f5f6fa 65%); }
-.login-card { width: min(100%, 490px); padding: clamp(26px, 6vw, 44px); border: 1px solid var(--line); border-radius: 18px; background: white; box-shadow: 0 22px 70px #1e3a8a12; }
-.login-card h1 { margin: 22px 0 8px; font-size: clamp(1.45rem, 5vw, 1.85rem); }
-.login-card > p { margin: 0 0 18px; color: var(--muted); }
-.login-card > .session-status { margin-top: 20px; }
 .form-stack { display: grid; gap: 13px; margin-top: 14px; }
 .form-stack label:not(:where(altcha-widget *)) { display: grid; gap: 5px; font-size: .9rem; font-weight: 600; }
 .form-stack .field { display: grid; gap: 5px; }
@@ -125,4 +120,3 @@ dialog::backdrop { background: #181e2b80; }
 .inline-field input { flex: 1; min-width: 0; }
 .inline-field .button { flex: none; }
 .verified-badge { padding: 6px 10px; }
-.form-aux { display: flex; justify-content: flex-end; margin-top: -6px; font-size: .86rem; }

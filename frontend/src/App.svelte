@@ -2,6 +2,7 @@
   import { onMount } from 'svelte'
   import AltchaVerification from './AltchaVerification.svelte'
   import Applications from './Applications.svelte'
+  import AuthShell from './AuthShell.svelte'
   import ForgotPassword from './ForgotPassword.svelte'
   import LoginForm from './LoginForm.svelte'
   import LoginLogs from './LoginLogs.svelte'
@@ -266,51 +267,25 @@
 
 <svelte:window onhashchange={onHashChange} />
 
-{#if loading}
-  <main class="login">
-    <section class="login-card">
-      <div class="brand"><span>PhotolibIdp</span><small>{slogan}</small></div>
-      <p class="session-status" role="status">正在检查登录状态…</p>
-    </section>
-  </main>
-{:else if parsed.route === 'reset-password'}
-  <main class="login">
-    <section class="login-card">
-      <div class="brand"><span>PhotolibIdp</span><small>{slogan}</small></div>
+{#if loading || !user || user.mustChangePassword || parsed.route === 'reset-password' || parsed.route === 'authorize'}
+  <AuthShell>
+    {#if loading}
+      <p role="status">正在检查登录状态…</p>
+    {:else if parsed.route === 'reset-password'}
       {#key resetToken}
         <!-- The server revokes every session of the account on success, including this browser's. -->
         <ResetPassword token={resetToken} onCompleted={() => { user = null; accessibleApps = [] }} />
       {/key}
-    </section>
-  </main>
-{:else if !user && parsed.route === 'register'}
-  <main class="login">
-    <section class="login-card">
-      <div class="brand"><span>PhotolibIdp</span><small>{slogan}</small></div>
+    {:else if !user && parsed.route === 'register'}
       <Register {mailEnabled} />
-    </section>
-  </main>
-{:else if !user && parsed.route === 'forgot-password'}
-  <main class="login">
-    <section class="login-card">
-      <div class="brand"><span>PhotolibIdp</span><small>{slogan}</small></div>
+    {:else if !user && parsed.route === 'forgot-password'}
       <ForgotPassword {mailEnabled} />
-    </section>
-  </main>
-{:else if !user}
-  <main class="login">
-    <section class="login-card">
-      <div class="brand"><span>PhotolibIdp</span><small>{slogan}</small></div>
-      <h1>登录统一身份认证中心</h1>
-      <p>{parsed.route === 'authorize' ? '使用你的账号或邮箱登录，登录后将继续完成应用单点登录。' : '使用你的账号或邮箱登录。'}</p>
+    {:else if !user}
+      <h1>登录 PhotolibIdp</h1>
+      <p>{parsed.route === 'authorize' ? '登录后将继续完成应用授权。' : slogan}</p>
       {#if error}<p class="notice danger" role="alert">{error}</p>{/if}
       <LoginForm {busy} onSignIn={signIn} />
-    </section>
-  </main>
-{:else if user.mustChangePassword}
-  <main class="login">
-    <section class="login-card">
-      <div class="brand"><span>PhotolibIdp</span><small>{slogan}</small></div>
+    {:else if user.mustChangePassword}
       <h1>首次登录请修改初始密码</h1>
       <p>为了账号安全，请先将管理员发放的一次性初始密码修改为你自己的密码。</p>
       {#if error}<p class="notice danger" role="alert">{error}</p>{/if}
@@ -324,12 +299,7 @@
           <button type="button" class="button" disabled={busy} onclick={switchAccount}>退出登录</button>
         </div>
       </form>
-    </section>
-  </main>
-{:else if parsed.route === 'authorize'}
-  <main class="login">
-    <section class="login-card">
-      <div class="brand"><span>PhotolibIdp</span><small>{slogan}</small></div>
+    {:else}
       <h1>单点登录授权</h1>
       {#if oauthLoading}
         <p role="status">正在核对应用注册信息与访问权限…</p>
@@ -356,8 +326,8 @@
           </div>
         {/if}
       {/if}
-    </section>
-  </main>
+    {/if}
+  </AuthShell>
 {:else}
   <div class="layout">
     <aside class="sidebar">
