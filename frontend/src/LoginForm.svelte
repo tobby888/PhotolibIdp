@@ -1,7 +1,9 @@
 <script>
   import { onMount } from 'svelte'
   import AltchaVerification from './AltchaVerification.svelte'
+  import LoadingMark from './LoadingMark.svelte'
   import PasswordInput from './PasswordInput.svelte'
+  import PendingButton from './PendingButton.svelte'
   import { passwordRequest } from './passwordRequest.js'
 
   let { busy, onSignIn } = $props()
@@ -43,11 +45,11 @@
     <label>个人网站 <input type="text" name="website" tabindex="-1" autocomplete="off" /></label>
   </div>
   {#if required === null}
-    <span class="checking" role="status">正在检查登录环境…</span>
+    <span class="checking"><LoadingMark compact>正在检查登录环境…</LoadingMark></span>
   {:else if required}
     <AltchaVerification purpose="login" bind:this={verification} bind:verified />
   {/if}
-  <button type="submit" class="button primary" disabled={busy || !ready}>{busy ? '正在登录…' : '登录'}</button>
+  <PendingButton type="submit" class="button primary" pending={busy} disabled={!ready}>登录</PendingButton>
   <p class="register">有注册码？<a href="#register">申请注册账号</a></p>
 </form>
 

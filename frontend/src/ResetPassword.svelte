@@ -1,7 +1,9 @@
 <script>
   import { onMount } from 'svelte'
   import AltchaVerification from './AltchaVerification.svelte'
+  import LoadingMark from './LoadingMark.svelte'
   import PasswordInput from './PasswordInput.svelte'
+  import PendingButton from './PendingButton.svelte'
   import { passwordRequest } from './passwordRequest.js'
 
   let { token = '', onCompleted = () => {} } = $props()
@@ -55,7 +57,7 @@
 
 <h1>重置登录密码</h1>
 {#if loading}
-  <p role="status">正在核对重置链接…</p>
+  <p><LoadingMark compact>正在核对重置链接…</LoadingMark></p>
 {:else if done}
   <p class="notice success" role="status">账号 <code>@{done}</code> 的密码已重置。出于安全考虑，该账号在所有设备和应用上的登录状态均已失效，请使用新密码重新登录。</p>
   <div class="login-actions"><a class="button primary" href="#login">前往登录</a></div>
@@ -74,7 +76,7 @@
     <PasswordInput label="确认新密码" name="confirmPassword" required minlength="10" maxlength="72" placeholder="再次输入新密码" autocomplete="new-password" />
     <AltchaVerification purpose="reset" bind:this={verification} bind:verified />
     <div class="login-actions">
-      <button type="submit" class="button primary" disabled={busy || !verified}>{busy ? '保存中…' : '保存新密码'}</button>
+      <PendingButton type="submit" class="button primary" pending={busy} disabled={!verified}>保存新密码</PendingButton>
       <a class="button" href="#login">取消</a>
     </div>
   </form>

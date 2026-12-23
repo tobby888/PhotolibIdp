@@ -2,6 +2,8 @@
   import { onMount, tick } from 'svelte'
   import { api, date } from './api.js'
   import Icon from './Icon.svelte'
+  import LoadingMark from './LoadingMark.svelte'
+  import PendingButton from './PendingButton.svelte'
   import SearchField from './SearchField.svelte'
 
   let { onExpired } = $props()
@@ -11,7 +13,8 @@
   let loading = $state(true)
   let error = $state('')
   let feedback = $state('')
-  let busy = $state(false)
+  let operation = $state('')
+  const busy = $derived(!!operation)
 
   let createDialog
   let deleteDialog
@@ -67,7 +70,7 @@
     if (busy) return
     const form = event.currentTarget
     const data = Object.fromEntries(new FormData(form))
-    busy = true
+    operation = 'create'
     formError = ''
     try {
       const res = await api('/api/v1/registration-codes', {
@@ -88,13 +91,13 @@
       if (err.status === 401) onExpired()
       else formError = err.message
     } finally {
-      busy = false
+      operation = ''
     }
   }
 
   async function toggleCode(code) {
     if (busy) return
-    busy = true
+    operation = 'toggle/' + code.id
     error = ''
     feedback = ''
     try {
@@ -116,7 +119,7 @@
       if (err.status === 401) onExpired()
       else error = err.message
     } finally {
-      busy = false
+      operation = ''
     }
   }
 
@@ -129,7 +132,7 @@
 
   async function removeCode(code) {
     if (busy) return
-    busy = true
+    operation = 'delete'
     formError = ''
     try {
       await api(`/api/v1/registration-codes/${code.id}`, { method: 'DELETE' })
@@ -140,7 +143,7 @@
       if (err.status === 401) onExpired()
       else formError = err.message
     } finally {
-      busy = false
+      operation = ''
     }
   }
 </script>
@@ -149,7 +152,8 @@
 {#if feedback}<p class="notice success" role="status">{feedback}</p>{/if}
 
 <div class="section-toolbar">
-  <SearchField bind:value={keyword} placeholder="搜索名称或注册码" onSearch={reload} loading={loading || busy} />
+  <SearchField bind:value={keyword} placeholder="搜索名称或注册码" onSearch={reload}
+    loading={loading || busy} searching={loading && !!codes.length} />
   <button class="button primary" disabled={busy || loading} onclick={() => { formError = ''; createDialog.showModal() }}>
     <Icon name="plus" size={16} /> 新建注册码
   </button>
@@ -157,7 +161,7 @@
 
 <section class="panel" aria-busy={loading}>
   {#if loading && !codes.length}
-    <p class="empty" role="status">正在读取注册码…</p>
+    <p class="empty"><LoadingMark>正在读取注册码…</LoadingMark></p>
   {:else if codes.length}
     <table class="data-table" aria-label="注册码列表">
       <thead>
@@ -196,7 +200,8 @@
             </td>
             <td class="actions">
               <div class="login-actions">
-                <button class="button compact" disabled={busy || loading} onclick={() => toggleCode(item)}>{item.enabled ? '停用' : '启用'}</button>
+                <PendingButton class="button compact" disabled={busy || loading}
+                  pending={operation === 'toggle/' + item.id && !loading} onclick={() => toggleCode(item)}>{item.enabled ? '停用' : '启用'}</PendingButton>
                 {#if item.usedCount === 0}
                   <button class="button compact destructive" disabled={busy || loading} onclick={() => confirmDelete(item)}>删除</button>
                 {/if}
@@ -237,7 +242,7 @@
     </div>
     <div class="dialog-actions">
       <button type="button" class="button" disabled={busy} onclick={() => createDialog.close()}>取消</button>
-      <button type="submit" class="button primary" disabled={busy}>生成注册码</button>
+      <PendingButton type="submit" class="button primary" disabled={busy} pending={operation === 'create' && !loading}>生成注册码</PendingButton>
     </div>
   </form>
 </dialog>
@@ -252,7 +257,7 @@
     </div>
     <div class="dialog-actions">
       <button class="button" disabled={busy} onclick={() => deleteDialog.close()}>取消</button>
-      <button class="button destructive" disabled={busy} onclick={() => removeCode(deleting)}>确认删除</button>
+      <PendingButton class="button destructive" pending={busy} onclick={() => removeCode(deleting)}>确认删除</PendingButton>
     </div>
   {/if}
 </dialog>

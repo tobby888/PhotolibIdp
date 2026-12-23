@@ -1,7 +1,8 @@
 <script>
   import Icon from './Icon.svelte'
+  import LoadingMark from './LoadingMark.svelte'
 
-  let { value = $bindable(''), placeholder, onSearch, loading } = $props()
+  let { value = $bindable(''), placeholder, onSearch, loading, searching = false } = $props()
   let input
 
   function search(event) {
@@ -17,7 +18,9 @@
 </script>
 
 <form role="search" onsubmit={search}>
-  <button type="submit" aria-label="查询" title="查询" disabled={loading}><Icon name="search" /></button>
+  <button type="submit" aria-label="查询" title="查询" disabled={loading} aria-busy={searching}>
+    {#if searching}<LoadingMark compact label="正在查询…" />{:else}<Icon name="search" />{/if}
+  </button>
   <input bind:this={input} bind:value {placeholder} aria-label={placeholder} enterkeyhint="search" />
   {#if value}
     <button type="button" onclick={clear} aria-label="清空搜索" disabled={loading}><Icon name="close" size={16} /></button>

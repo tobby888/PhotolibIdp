@@ -1,15 +1,39 @@
 <script>
+  import { tick } from 'svelte'
+  import { prefersReducedMotion } from 'svelte/motion'
   import Butterfly from './Butterfly.svelte'
+  import LoadingMark from './LoadingMark.svelte'
 
-  let { children } = $props()
+  let { children, transition } = $props()
+  let formArea
+
+  // Ease the height change between short and long forms while the loader is visible.
+  $effect.pre(() => {
+    if (transition !== 'content' || !formArea?.animate || prefersReducedMotion.current) return
+    const before = formArea.offsetHeight
+    let animation
+    tick().then(() => {
+      if (!formArea) return
+      const after = formArea.offsetHeight
+      if (before !== after) {
+        animation = formArea.animate({ height: [before + 'px', after + 'px'] }, { duration: 300, easing: 'ease-out' })
+      }
+    })
+    return () => animation?.cancel()
+  })
 </script>
 
-<main>
+<main class="page-content" inert={transition === 'full'}>
   <div class="sheet">
     <div class="illustration" aria-hidden="true"><Butterfly /></div>
-    <section>
-      {@render children()}
-    </section>
+    <div class="form-area" bind:this={formArea}>
+      {#if transition === 'content'}
+        <div class="loading"><LoadingMark /></div>
+      {/if}
+      <section class="page-content" inert={transition === 'content'}>
+        {@render children()}
+      </section>
+    </div>
   </div>
 </main>
 
@@ -65,11 +89,20 @@
     mix-blend-mode: multiply;
     opacity: .13;
   }
-  section {
+  .form-area {
+    position: relative;
     width: min(342px, 84%);
     min-width: 0;
     margin: auto;
     padding: 36px 0;
+  }
+  .form-area:has(section[inert]) { overflow: clip; }
+  .loading {
+    position: absolute;
+    inset: 0;
+    max-height: 88dvh;
+    display: grid;
+    place-items: center;
   }
   section :global(h1) {
     font-family: Georgia, "Songti SC", "Noto Serif SC", SimSun, serif;
@@ -131,7 +164,8 @@
     main { padding: 14px; }
     .sheet { grid-template-columns: minmax(0, 1fr); width: min(100%, 460px); min-height: 0; padding: 10px; border-radius: 22px; }
     .illustration { height: clamp(100px, 18svh, 160px); border-radius: 14px; }
-    section { width: min(100% - 28px, 356px); padding: 26px 0 16px; }
+    .form-area { width: min(100% - 28px, 356px); padding: 26px 0 16px; }
+    .loading { max-height: calc(100dvh - clamp(100px, 18svh, 160px) - 48px); }
     section :global(.form-stack) { gap: 15px; margin-top: 18px; }
     section :global(.form-stack input:not(:where(altcha-widget *))) { font-size: 16px; }
     section :global(.inline-field) { flex-wrap: wrap; }

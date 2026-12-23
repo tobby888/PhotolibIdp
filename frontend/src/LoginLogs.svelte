@@ -1,6 +1,8 @@
 <script>
   import { onMount, tick } from 'svelte'
   import Icon from './Icon.svelte'
+  import LoadingMark from './LoadingMark.svelte'
+  import PendingButton from './PendingButton.svelte'
   import { api } from './api.js'
   import { exportURL, listURL, loginTime, logQuery, verificationLabel } from './loginLogs.js'
 
@@ -18,11 +20,12 @@
   let cursors = $state([''])
   let nextBefore = $state('')
   let panel
-  let loading = $state(true)
+  let request = $state('initial')
+  const loading = $derived(!!request)
   let error = $state('')
 
-  async function load(query, pages = ['']) {
-    loading = true
+  async function load(query, source, pages = ['']) {
+    request = source
     error = ''
     try {
       const data = await api(listURL(query, pages.at(-1)))
@@ -39,21 +42,21 @@
       if (err.status === 401) onExpired()
       else error = err.message
     } finally {
-      loading = false
+      request = ''
     }
   }
 
   function search(event) {
     event.preventDefault()
-    if (!loading) void load(logQuery(filters))
+    if (!loading) void load(logQuery(filters), 'query')
   }
 
   function reset() {
     filters = { ...empty }
-    void load('')
+    void load('', 'reset')
   }
 
-  onMount(() => { void load('') })
+  onMount(() => { void load('', 'initial') })
 </script>
 
 {#if error}<p class="notice danger" role="alert">{error}</p>{/if}
@@ -75,8 +78,8 @@
     <input class="toolbar-input" type="date" min={filters.from || undefined} bind:value={filters.to} />
   </label>
   <div class="login-actions">
-    <button class="button primary" type="submit" disabled={loading}>查询</button>
-    <button class="button" type="button" disabled={loading} onclick={reset}>重置</button>
+    <PendingButton class="button primary" type="submit" disabled={loading} pending={request === 'query' && !!items.length}>查询</PendingButton>
+    <PendingButton class="button" type="button" disabled={loading} pending={request === 'reset' && !!items.length} onclick={reset}>重置</PendingButton>
     {#if loading || pending || error || !items.length}
       <button class="button" type="button" disabled><Icon name="download" size={16} />导出 CSV</button>
     {:else}
@@ -89,7 +92,7 @@
 {/if}
 <section class="panel" aria-busy={loading} bind:this={panel}>
   {#if loading && !items.length}
-    <p class="empty" role="status">正在读取登录日志…</p>
+    <p class="empty"><LoadingMark>正在读取登录日志…</LoadingMark></p>
   {:else if !items.length && !error}
     <p class="empty">当前条件下没有登录记录。</p>
   {:else if items.length}
@@ -139,12 +142,16 @@
   {/if}
   {#if items.length || cursors.length > 1}
     <div class="row pagination">
-      <span class="muted" role="status">{loading ? '正在读取…' : `第 ${cursors.length} 页 · 本页 ${items.length} 条`}</span>
+      {#if request === 'page' && items.length}
+        <LoadingMark compact>正在读取…</LoadingMark>
+      {:else}
+        <span class="muted" role="status">第 {cursors.length} 页 · 本页 {items.length} 条</span>
+      {/if}
       <div class="login-actions">
         <button class="button compact" disabled={loading || pending || cursors.length === 1}
-                onclick={() => load(applied, cursors.slice(0, -1))}>上一页</button>
+                onclick={() => load(applied, 'page', cursors.slice(0, -1))}>上一页</button>
         <button class="button compact" disabled={loading || pending || !nextBefore}
-                onclick={() => load(applied, [...cursors, nextBefore])}>下一页</button>
+                onclick={() => load(applied, 'page', [...cursors, nextBefore])}>下一页</button>
       </div>
     </div>
   {/if}

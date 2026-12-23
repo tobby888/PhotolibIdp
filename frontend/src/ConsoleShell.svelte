@@ -1,11 +1,4 @@
-<script>
-  import Icon from './Icon.svelte'
-  import './console.css'
-
-  let { user, slogan, route, busy, onLogout, children } = $props()
-  let drawer
-  let collapsed = $state(false)
-
+<script module>
   const adminSections = [
     { group: '成员与注册', items: [
       { id: 'users', label: '账号管理', description: '管理成员的账号信息、角色和登录状态。' },
@@ -25,9 +18,22 @@
       { id: 'settings', label: '个人安全', description: '管理你的个人登录密码。' },
     ] },
   ]
-  const sections = $derived(user.admin ? adminSections : memberSections)
+  export function consoleNavigation(user, route) {
+    const sections = user.admin ? adminSections : memberSections
+    const active = sections.flatMap(group => group.items).find(item => item.id === route) ?? sections[0].items[0]
+    return { sections, active }
+  }
+</script>
+
+<script>
+  import Icon from './Icon.svelte'
+  import LoadingMark from './LoadingMark.svelte'
+  import './console.css'
+
+  let { user, slogan, sections, active, transition, pending, onLogout, children } = $props()
+  let drawer
+  let collapsed = $state(false)
   const first = $derived(sections[0].items[0])
-  const active = $derived(sections.flatMap(group => group.items).find(item => item.id === route) ?? first)
 
   function closeDrawer() {
     if (drawer.open) drawer.close()
@@ -76,12 +82,14 @@
           <span>@{user.username}</span>
         </div>
       </a>
-      <button class="icon-button" title="退出登录" aria-label="退出登录" disabled={busy} onclick={onLogout}><Icon name="logout" /></button>
+      <button class="icon-button" title="退出登录" aria-label="退出登录" disabled={!!pending} onclick={onLogout}>
+        {#if pending === 'logout'}<LoadingMark compact label="正在退出登录…" />{:else}<Icon name="logout" />{/if}
+      </button>
     </div>
   </div>
 {/snippet}
 
-<div class="console">
+<div class="console page-content" inert={transition === 'full'}>
   <aside class:collapsed>{@render navigation(false)}</aside>
   <div class="mobile-bar">
     <button aria-label="打开导航" class="icon-button" onclick={() => drawer.showModal()}><Icon name="menu" size={21} /></button>
@@ -91,11 +99,16 @@
     {@render navigation(true)}
   </dialog>
   <main aria-labelledby="section-title">
-    <header>
-      <h1 id="section-title">{active.label}</h1>
-      <p>{active.description}</p>
-    </header>
-    {@render children(active.id)}
+    {#if transition === 'content'}
+      <div class="loading"><LoadingMark label={'正在加载' + active.label} /></div>
+    {/if}
+    <div class="page-content" inert={transition === 'content'}>
+      <header>
+        <h1 id="section-title">{active.label}</h1>
+        <p>{active.description}</p>
+      </header>
+      {@render children(active.id)}
+    </div>
   </main>
 </div>
 
@@ -134,12 +147,21 @@
   .collapsed :is(.brand-row, .profile, nav a) { justify-content: center; padding-inline: 0; }
   .collapsed .nav-group + .nav-group { padding-top: 18px; margin-top: -12px; border-top: 1px solid var(--line); }
   main {
+    position: relative;
     flex: 1;
     min-width: 0;
     max-width: 1320px;
     margin: 0 auto;
     padding: clamp(38px, 4.2vw, 68px) clamp(32px, 5vw, 84px) 64px;
     container-type: inline-size;
+  }
+  .loading {
+    position: absolute;
+    inset: 0;
+    height: 100dvh;
+    display: grid;
+    place-items: center;
+    pointer-events: none;
   }
   header { margin-bottom: 32px; }
   h1 { font: 650 clamp(2rem, 2.7vw, 2.6rem)/1.35 var(--serif); letter-spacing: -.04em; }
@@ -163,6 +185,7 @@
     .slogan { margin-left: 22px; }
   }
   @media (max-width: 960px) {
+    .loading { height: calc(100dvh - 58px); }
     .console { display: block; }
     aside { display: none; }
     .mobile-bar { display: flex; height: 58px; border-bottom: 1px solid var(--line); padding-inline: 14px; }

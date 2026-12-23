@@ -1,14 +1,16 @@
 <script>
-  import { onMount } from 'svelte'
+  import { onDestroy, onMount } from 'svelte'
   import AltchaVerification from './AltchaVerification.svelte'
   import Applications from './Applications.svelte'
   import AuthShell from './AuthShell.svelte'
-  import ConsoleShell from './ConsoleShell.svelte'
+  import ConsoleShell, { consoleNavigation } from './ConsoleShell.svelte'
   import Icon from './Icon.svelte'
   import ForgotPassword from './ForgotPassword.svelte'
   import LoginForm from './LoginForm.svelte'
+  import LoadingMark from './LoadingMark.svelte'
   import LoginLogs from './LoginLogs.svelte'
   import PasswordInput from './PasswordInput.svelte'
+  import PendingButton from './PendingButton.svelte'
   import Register from './Register.svelte'
   import RegistrationCodes from './RegistrationCodes.svelte'
   import RegistrationReview from './RegistrationReview.svelte'
@@ -17,7 +19,7 @@
   import { api } from './api.js'
   import { passwordRequest } from './passwordRequest.js'
   import ResetPassword from './ResetPassword.svelte'
-  import { hashAfterLogout, parseHash, resetTokenFromQuery } from './routing.js'
+  import { authPage, hashAfterLogout, parseHash, resetTokenFromQuery } from './routing.js'
 
   let resetToken = $state('')
 
@@ -41,7 +43,8 @@
   let slogan = $state('统一身份认证与访问准入中心')
   let sloganInput = $state('统一身份认证与访问准入中心')
   let loading = $state(true)
-  let busy = $state(false)
+  let pending = $state(null)
+  const busy = $derived(pending !== null)
   let initialVerification = $state()
   let initialVerified = $state(false)
   let error = $state('')
@@ -49,6 +52,27 @@
   let mailEnabled = $state(true)
   let oauthContext = $state(null)
   let oauthLoading = $state(false)
+
+  const auth = $derived(authPage(parsed.route, user))
+  const navigation = $derived(auth ? null : consoleNavigation(user, parsed.route))
+  const screen = $derived(loading ? 'session' : auth ?? 'console/' + navigation.active.id)
+  let transition = $state('full')
+  let previous = ''
+  let transitionTimer
+
+  $effect.pre(() => {
+    const next = screen
+    // The session check and its destination share one animation. Mount each
+    // page immediately so its requests run in parallel with the transition.
+    if (previous !== 'session') {
+      const switchShell = previous.startsWith('console/') !== next.startsWith('console/')
+      transition = next === 'session' || switchShell ? 'full' : 'content'
+      clearTimeout(transitionTimer)
+      transitionTimer = setTimeout(() => { transition = null }, 700)
+    }
+    previous = next
+  })
+  onDestroy(() => clearTimeout(transitionTimer))
 
   async function loadSettings() {
     try {
@@ -113,7 +137,7 @@
 
   async function signIn(data) {
     if (busy) return
-    busy = true
+    pending = 'login'
     error = ''
     try {
       await passwordRequest('login', data)
@@ -121,7 +145,7 @@
     } catch (err) {
       error = err.message
     } finally {
-      busy = false
+      pending = null
     }
   }
 
@@ -133,7 +157,7 @@
       error = '两次输入的新密码不一致'
       return
     }
-    busy = true
+    pending = 'initial'
     error = ''
     try {
       user = await passwordRequest('initial', data)
@@ -144,14 +168,14 @@
       error = err.message
       initialVerification?.reset()
     } finally {
-      busy = false
+      pending = null
     }
   }
 
   async function approveOAuth() {
     if (busy) return
     const q = new URLSearchParams(parsed.query)
-    busy = true
+    pending = 'authorize'
     error = ''
     try {
       const res = await api('/api/v1/oauth/authorize', {
@@ -167,14 +191,14 @@
     } catch (err) {
       if (err.status === 401) expire()
       else error = err.message
-      busy = false
+      pending = null
     }
   }
 
   async function saveSlogan(event) {
     event.preventDefault()
     if (busy) return
-    busy = true
+    pending = 'slogan'
     error = ''
     feedback = ''
     try {
@@ -188,7 +212,7 @@
     } catch (err) {
       error = err.message
     } finally {
-      busy = false
+      pending = null
     }
   }
 
@@ -201,7 +225,7 @@
       error = '两次输入的新密码不一致'
       return
     }
-    busy = true
+    pending = 'password'
     error = ''
     feedback = ''
     try {
@@ -211,7 +235,7 @@
     } catch (err) {
       error = err.message
     } finally {
-      busy = false
+      pending = null
     }
   }
 
@@ -225,7 +249,7 @@
 
   async function logout({ preserveAuthorize = false } = {}) {
     if (busy) return
-    busy = true
+    pending = 'logout'
     error = ''
     feedback = ''
     try {
@@ -237,7 +261,7 @@
       accessibleApps = []
       oauthContext = null
       oauthLoading = false
-      busy = false
+      pending = null
       const nextHash = hashAfterLogout(parsed, { preserveAuthorize })
       if (nextHash) {
         location.hash = nextHash
@@ -252,25 +276,28 @@
 
 <svelte:window onhashchange={onHashChange} />
 
-{#if loading || !user || user.mustChangePassword || parsed.route === 'reset-password' || parsed.route === 'authorize'}
-  <AuthShell>
-    {#if loading}
-      <p role="status">正在检查登录状态…</p>
-    {:else if parsed.route === 'reset-password'}
+{#if loading || transition === 'full'}
+  <div class="session-loading">
+    <LoadingMark label={loading ? '正在检查登录状态…' : '正在加载页面…'} />
+  </div>
+{/if}
+{#if !loading && auth}
+  <AuthShell {transition}>
+    {#if auth === 'reset-password'}
       {#key resetToken}
         <!-- The server revokes every session of the account on success, including this browser's. -->
         <ResetPassword token={resetToken} onCompleted={() => { user = null; accessibleApps = [] }} />
       {/key}
-    {:else if !user && parsed.route === 'register'}
+    {:else if auth === 'register'}
       <Register {mailEnabled} />
-    {:else if !user && parsed.route === 'forgot-password'}
+    {:else if auth === 'forgot-password'}
       <ForgotPassword {mailEnabled} />
-    {:else if !user}
+    {:else if auth === 'login'}
       <h1>登录 PhotolibIdp</h1>
       <p>{parsed.route === 'authorize' ? '登录后将继续完成应用授权。' : slogan}</p>
       {#if error}<p class="notice danger" role="alert">{error}</p>{/if}
       <LoginForm {busy} onSignIn={signIn} />
-    {:else if user.mustChangePassword}
+    {:else if auth === 'initial-password'}
       <h1>首次登录请修改初始密码</h1>
       <p>为了账号安全，请先将管理员发放的一次性初始密码修改为你自己的密码。</p>
       {#if error}<p class="notice danger" role="alert">{error}</p>{/if}
@@ -280,14 +307,14 @@
         <PasswordInput label="确认新密码" name="confirmPassword" required minlength="10" maxlength="72" autocomplete="new-password" />
         <AltchaVerification purpose="initial" bind:this={initialVerification} bind:verified={initialVerified} />
         <div class="login-actions">
-          <button type="submit" class="button primary" disabled={busy || !initialVerified}>保存新密码并继续</button>
-          <button type="button" class="button" disabled={busy} onclick={switchAccount}>退出登录</button>
+          <PendingButton type="submit" class="button primary" pending={pending === 'initial'} disabled={busy || !initialVerified}>保存新密码并继续</PendingButton>
+          <PendingButton type="button" class="button" pending={pending === 'logout'} disabled={busy} onclick={switchAccount}>退出登录</PendingButton>
         </div>
       </form>
     {:else}
       <h1>单点登录授权</h1>
       {#if oauthLoading}
-        <p role="status">正在核对应用注册信息与访问权限…</p>
+        <p><LoadingMark compact>正在核对应用注册信息与访问权限…</LoadingMark></p>
       {:else if error}
         <p class="notice danger" role="alert">{error}</p>
         <div class="login-actions">
@@ -301,20 +328,20 @@
           </p>
           <div class="login-actions">
             <a class="button" href="#apps">返回认证中心</a>
-            <button type="button" class="button" disabled={busy} onclick={switchAccount}>切换账号</button>
+            <PendingButton type="button" class="button" pending={pending === 'logout'} disabled={busy} onclick={switchAccount}>切换账号</PendingButton>
           </div>
         {:else}
           <p>即将使用你的统一认证账号登录 <strong>{oauthContext.app.name}</strong>。</p>
           <div class="login-actions">
-            <button class="button primary" disabled={busy} onclick={approveOAuth}>授权并登录 {oauthContext.app.name}</button>
-            <button type="button" class="button" disabled={busy} onclick={switchAccount}>切换账号</button>
+            <PendingButton class="button primary" pending={pending === 'authorize'} disabled={busy} onclick={approveOAuth}>授权并登录 {oauthContext.app.name}</PendingButton>
+            <PendingButton type="button" class="button" pending={pending === 'logout'} disabled={busy} onclick={switchAccount}>切换账号</PendingButton>
           </div>
         {/if}
       {/if}
     {/if}
   </AuthShell>
-{:else}
-  <ConsoleShell {user} {slogan} {busy} route={parsed.route} onLogout={() => logout()}>
+{:else if !loading}
+  <ConsoleShell {user} {slogan} {pending} {...navigation} {transition} onLogout={() => logout()}>
     {#snippet children(page)}
       {#if user.admin && page === 'users'}
         <Users currentUser={user} onExpired={expire} />
@@ -362,7 +389,7 @@
                 当前标语
                 <input bind:value={sloganInput} required maxlength="120" placeholder="请输入认证中心标语" />
               </label>
-              <div><button type="submit" class="button primary" disabled={busy}>保存标语</button></div>
+              <div><PendingButton type="submit" class="button primary" pending={pending === 'slogan'} disabled={busy}>保存标语</PendingButton></div>
             </form>
           </section>
         {/if}
@@ -375,7 +402,7 @@
             <PasswordInput label="当前密码" name="oldPassword" required autocomplete="current-password" />
             <PasswordInput label="新密码" name="newPassword" required minlength="10" maxlength="72" autocomplete="new-password" />
             <PasswordInput label="确认新密码" name="confirmPassword" required minlength="10" maxlength="72" autocomplete="new-password" />
-            <div><button type="submit" class="button primary" disabled={busy}>更新密码</button></div>
+            <div><PendingButton type="submit" class="button primary" pending={pending === 'password'} disabled={busy}>更新密码</PendingButton></div>
           </form>
         </section>
       {/if}
@@ -384,6 +411,13 @@
 {/if}
 
 <style>
+  .session-loading {
+    position: fixed;
+    inset: 0;
+    display: grid;
+    place-items: center;
+    background: #faf9f5;
+  }
   .setting {
     display: grid;
     grid-template-columns: minmax(200px, .85fr) minmax(0, 1fr);

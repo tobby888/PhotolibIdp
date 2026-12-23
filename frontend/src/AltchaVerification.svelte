@@ -23,23 +23,37 @@
 </script>
 
 <script>
-  import { onDestroy } from 'svelte'
+  import { mount, onDestroy, unmount } from 'svelte'
+  import LoadingMark from './LoadingMark.svelte'
 
   let { purpose, verified = $bindable(false) } = $props()
   let widget
+  let loader
+
+  // ALTCHA's external build owns the spinner's visibility and accessible label.
+  function mountLoader(event) {
+    const target = event.currentTarget.querySelector('.altcha-checkbox-spinner')
+    if (!target) return
+    if (loader) void unmount(loader)
+    loader = mount(LoadingMark, { target, props: { compact: true } })
+  }
 
   export function reset() {
     verified = false
     widget?.reset()
   }
 
-  onDestroy(() => { verified = false })
+  onDestroy(() => {
+    if (loader) void unmount(loader)
+    verified = false
+  })
 </script>
 
 <altcha-widget
   bind:this={widget}
   challenge={`/api/v1/auth/altcha-challenge?purpose=${purpose}`}
   language="zh-cn"
+  onload={mountLoader}
   onstatechange={event => { verified = event.detail.state === 'verified' }}
   onexpired={() => { verified = false }}
 ></altcha-widget>
@@ -54,5 +68,11 @@
     --altcha-color-success: #1e6440;
     --altcha-checkbox-border-color: var(--muted);
     --altcha-checkbox-outline-color: var(--accent);
+  }
+  altcha-widget :global(.altcha-checkbox-spinner) {
+    --loader-size: var(--altcha-checkbox-size);
+    animation: none;
+    border: 0;
+    opacity: 1;
   }
 </style>

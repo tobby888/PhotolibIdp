@@ -1,6 +1,7 @@
 <script>
   import { tick } from 'svelte'
   import Icon from './Icon.svelte'
+  import PendingButton from './PendingButton.svelte'
   import { api } from './api.js'
   import { CLAIM_OPTIONS, DEFAULT_CLAIMS, effectiveStudentIdFill, toggleClaim } from './claims.js'
 
@@ -260,7 +261,7 @@
         {#if error}<p class="notice danger" role="alert">{error}</p>{/if}
         <div class="dialog-actions">
           <button type="button" class="button" disabled={busy} onclick={() => dialog.close()}>取消</button>
-          <button type="submit" class="button primary" disabled={busy}>{draft.id ? '保存配置' : '注册并生成密钥'}</button>
+          <PendingButton type="submit" class="button primary" pending={busy}>{draft.id ? '保存配置' : '注册并生成密钥'}</PendingButton>
         </div>
       </footer>
     </form>
