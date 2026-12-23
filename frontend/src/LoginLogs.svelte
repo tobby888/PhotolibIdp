@@ -1,5 +1,6 @@
 <script>
   import { onMount, tick } from 'svelte'
+  import Icon from './Icon.svelte'
   import { api } from './api.js'
   import { exportURL, listURL, loginTime, logQuery, verificationLabel } from './loginLogs.js'
 
@@ -56,43 +57,37 @@
 </script>
 
 {#if error}<p class="notice danger" role="alert">{error}</p>{/if}
-<section class="panel" aria-busy={loading} bind:this={panel}>
-  <div class="panel-heading">
-    <div>
-      <h2>登录记录</h2>
-      <p class="muted">按北京时间显示，地点由 IP 估算。CSV 包含筛选后的所有页。</p>
-    </div>
+<form class="filters" onsubmit={search}>
+  <label>账号
+    <input class="toolbar-input" placeholder="完整登录账号" maxlength="64" bind:value={filters.username} />
+  </label>
+  <label>登录结果
+    <select class="toolbar-input" bind:value={filters.status}>
+      <option value="">全部结果</option>
+      <option value="success">成功</option>
+      <option value="failure">失败</option>
+    </select>
+  </label>
+  <label>开始日期
+    <input class="toolbar-input" type="date" max={filters.to || undefined} bind:value={filters.from} />
+  </label>
+  <label>结束日期
+    <input class="toolbar-input" type="date" min={filters.from || undefined} bind:value={filters.to} />
+  </label>
+  <div class="login-actions">
+    <button class="button primary" type="submit" disabled={loading}>查询</button>
+    <button class="button" type="button" disabled={loading} onclick={reset}>重置</button>
     {#if loading || pending || error || !items.length}
-      <button class="button" disabled>导出 CSV</button>
+      <button class="button" type="button" disabled><Icon name="download" size={16} />导出 CSV</button>
     {:else}
-      <a class="button" href={exportURL(applied)} download>导出 CSV</a>
+      <a class="button" href={exportURL(applied)} title="导出筛选后的所有页" download><Icon name="download" size={16} />导出 CSV</a>
     {/if}
   </div>
-  <form class="filters" onsubmit={search}>
-    <label>账号
-      <input class="toolbar-input" placeholder="完整登录账号" maxlength="64" bind:value={filters.username} />
-    </label>
-    <label>登录结果
-      <select class="toolbar-input" bind:value={filters.status}>
-        <option value="">全部结果</option>
-        <option value="success">成功</option>
-        <option value="failure">失败</option>
-      </select>
-    </label>
-    <label>开始日期
-      <input class="toolbar-input" type="date" max={filters.to || undefined} bind:value={filters.from} />
-    </label>
-    <label>结束日期
-      <input class="toolbar-input" type="date" min={filters.from || undefined} bind:value={filters.to} />
-    </label>
-    <div class="login-actions">
-      <button class="button primary" type="submit" disabled={loading}>查询</button>
-      <button class="button" type="button" disabled={loading} onclick={reset}>重置</button>
-    </div>
-  </form>
-  {#if pending && !loading}
-    <p class="pending muted" role="status">筛选条件已更改，请先查询再导出。</p>
-  {/if}
+</form>
+{#if pending && !loading}
+  <p class="pending muted" role="status">筛选条件已更改，请先查询再导出。</p>
+{/if}
+<section class="panel" aria-busy={loading} bind:this={panel}>
   {#if loading && !items.length}
     <p class="empty" role="status">正在读取登录日志…</p>
   {:else if !items.length && !error}
@@ -121,7 +116,7 @@
                   {resultLabels[item.result] || item.result}
                 </span>
               </td>
-              <td data-label="登录地点与 IP">
+              <td class="location" data-label="登录地点与 IP">
                 {item.location}
                 <code class="muted ip">{item.ip || '—'}</code>
               </td>
@@ -157,39 +152,45 @@
 
 <style>
   .filters {
-    display: flex;
+    display: grid;
+    grid-template-columns: minmax(120px, 1.2fr) minmax(106px, .85fr) repeat(2, minmax(148px, 1fr)) auto;
     align-items: end;
-    flex-wrap: wrap;
     gap: 12px;
-    padding: 16px 20px;
+    margin-bottom: 18px;
   }
-  .filters label { display: grid; gap: 5px; flex: 1 1 135px; min-width: 0; font-size: .9rem; font-weight: 600; }
-  .filters label:first-child { flex-grow: 1.3; }
-  .toolbar-input { width: 100%; min-width: 0; height: 39px; }
-  .pending { margin: 0 20px 14px; font-size: .86rem; }
+  .filters label { display: grid; gap: 6px; min-width: 0; font-size: .9rem; font-weight: 500; }
+  .toolbar-input { width: 100%; min-width: 0; height: 40px; }
+  .pending { margin-bottom: 14px; font-size: .87rem; }
+  .panel { scroll-margin-top: 20px; }
   .pagination { align-items: center; border-top: 1px solid var(--line); font-size: .9rem; }
   td { overflow-wrap: anywhere; }
   time { font-variant-numeric: tabular-nums; }
+  .location { min-width: 8.5rem; }
   small, .ip { display: block; margin-top: 3px; font-size: .8rem; }
   summary { color: var(--accent); white-space: nowrap; }
   .digest { display: block; max-width: 21ch; margin-top: 6px; user-select: all; }
-  @media (max-width: 1050px) {
+  @container (max-width: 870px) {
+    .filters { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+    .filters .login-actions { grid-column: 1 / -1; }
+  }
+  @container (max-width: 755px) {
     table, tbody, tr { display: block; }
     thead { display: none; }
     tr { padding: 12px 20px; border-top: 1px solid var(--line); }
     .data-table td { display: block; border: 0; padding: 4px 0 4px 115px; position: relative; }
     td::before { content: attr(data-label); position: absolute; left: 0; color: var(--muted); }
   }
-  @media (min-width: 360px) and (max-width: 640px) {
-    .panel-heading { display: grid; grid-template-columns: 1fr auto; padding: 12px 14px; }
-    .panel-heading div { display: contents; }
-    .panel-heading p { grid-column: 1 / -1; grid-row: 2; font-size: .86rem; }
-    .filters { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); padding: 12px 14px; gap: 10px; }
-    .toolbar-input { padding-inline: 6px; }
-    .filters .login-actions { grid-column: 1 / -1; }
+  @container (580px < width <= 755px) {
+    tr { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px 14px; }
+  }
+  @container (max-width: 640px) {
+    .filters { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+    .filters .toolbar-input { padding-inline-start: 8px; font-size: .92rem; }
+    .filters .login-actions > :last-child { margin-left: auto; }
     tr { padding-inline: 14px; }
   }
-  @media (max-width: 359px) {
+  @container (max-width: 308px) {
+    .filters { grid-template-columns: minmax(0, 1fr); }
     .data-table td { padding-left: 0; }
     td::before { position: static; display: block; font-size: .8rem; }
   }

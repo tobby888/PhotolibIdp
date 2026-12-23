@@ -1,5 +1,6 @@
 <script>
   import { onMount } from 'svelte'
+  import Icon from './Icon.svelte'
   import { api } from './api.js'
   import {
     applyEdits, assignmentsFrom, buildImportRows, columnOptions, defaultSelection, statusOf, suggestedColumn, summarize,
@@ -79,11 +80,12 @@
     }
   }
 
-  function onFileChange(event) {
-    file = event.currentTarget.files?.[0] ?? null
+  function selectFile(selectedFile) {
+    if (busy || !selectedFile) return
+    file = selectedFile
     parsed = null
     reset()
-    if (file) void parse()
+    void parse()
   }
 
   async function runPreview({ keepSelection = false } = {}) {
@@ -169,16 +171,22 @@
 {/if}
 {#if feedback}<p class="notice success" role="status">{feedback}</p>{/if}
 
-<section class="panel">
+<section class="panel" aria-busy={busy}>
   <div class="panel-heading">
     <div>
-      <h2>1. 选择 Excel 名单</h2>
-      <p class="muted">支持 .xlsx 与 .xls（不超过 10 MB）。以第一行非空内容作为表头，下一步由你指定姓名列和学号列。</p>
+      <h2><span>1</span>选择 Excel 名单</h2>
+      <p class="muted">第一行非空内容将用作表头，请确保名单中有姓名和学号两列。</p>
     </div>
   </div>
   <div class="row">
     <div class="form-stack import-grid">
-      <label>Excel 文件 <input type="file" accept=".xlsx,.xls,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/vnd.ms-excel" onchange={onFileChange} disabled={busy} /></label>
+      <label class="upload">
+        <Icon name="upload" size={25} />
+        <strong>{file ? file.name : '点击选择文件，或拖放文件到这里'}</strong>
+        <span class="muted">支持 .xlsx 和 .xls，文件不超过 10 MB</span>
+        <input type="file" aria-label="选择 Excel 文件" accept=".xlsx,.xls,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/vnd.ms-excel"
+          disabled={busy} onchange={event => selectFile(event.currentTarget.files?.[0])} />
+      </label>
       {#if parsed && parsed.sheets.length > 1}
         <label>
           工作表
@@ -190,7 +198,7 @@
     </div>
     {#if parsed}
       <p class="muted">
-        「{parsed.fileName}」· 工作表「{parsed.sheet}」· 表头在第 {parsed.headerRow} 行 · {parsed.rows.length} 行数据
+        工作表「{parsed.sheet}」· 表头在第 {parsed.headerRow} 行 · {parsed.rows.length} 行数据
         {#if parsed.truncated}<span class="status failed">只读取了前 {parsed.maxRows} 行，请拆分文件后分批导入</span>{/if}
       </p>
     {/if}
@@ -201,8 +209,8 @@
   <section class="panel">
     <div class="panel-heading">
       <div>
-        <h2>2. 指定列</h2>
-        <p class="muted">已按常见表头（如「姓名」「学号」）给出建议，请确认或改选。姓名按账号的「显示姓名」匹配。</p>
+        <h2><span>2</span>指定列</h2>
+        <p class="muted">请核对自动选择的列。表格中的姓名将与账号的显示姓名匹配。</p>
       </div>
     </div>
     <div class="row">
@@ -236,9 +244,9 @@
   <section class="panel">
     <div class="panel-heading">
       <div>
-        <h2>3. 核对并导入</h2>
+        <h2><span>3</span>核对并导入</h2>
         <p class="muted">
-          可直接修改学号、为未匹配或同名的行手动选择账号；修改后请先「重新校验」。只有勾选且状态为「待导入」的行会写入。
+          可修改学号或手动选择账号，修改后请重新校验。仅导入已勾选的「待导入」行。
         </p>
       </div>
       <div class="login-actions">
@@ -315,3 +323,28 @@
     </div>
   </section>
 {/if}
+
+<style>
+  h2 { display: flex; align-items: center; gap: 10px; }
+  h2 span { display: grid; place-items: center; width: 26px; height: 26px; border-radius: 50%; font: 600 .95rem Georgia, serif; color: var(--accent); background: #f3e7dd; }
+  .form-stack.import-grid { width: 100%; margin-top: 0; grid-template-columns: repeat(auto-fit, minmax(min(240px, 100%), 1fr)); }
+  .import-grid label.upload {
+    grid-column: 1 / -1;
+    position: relative;
+    justify-items: center;
+    padding: 36px 16px;
+    border: 1px dashed #c5c1b5;
+    border-radius: 10px;
+    background: var(--soft);
+    text-align: center;
+  }
+  .upload:hover, .upload:focus-within { border-color: var(--accent); background: #f9f1e9; }
+  .upload:focus-within { outline: 3px solid var(--focus); }
+  .upload :global(svg) { color: var(--accent); margin-bottom: 6px; }
+  .upload strong { font-size: 1rem; font-weight: 500; }
+  .upload input[type=file] { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; }
+  .upload input::file-selector-button { cursor: pointer; }
+  .row p { font-size: .9rem; }
+  .data-table { min-width: 840px; }
+  .data-table .cell-input { max-width: 240px; }
+</style>

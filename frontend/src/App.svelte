@@ -3,6 +3,8 @@
   import AltchaVerification from './AltchaVerification.svelte'
   import Applications from './Applications.svelte'
   import AuthShell from './AuthShell.svelte'
+  import ConsoleShell from './ConsoleShell.svelte'
+  import Icon from './Icon.svelte'
   import ForgotPassword from './ForgotPassword.svelte'
   import LoginForm from './LoginForm.svelte'
   import LoginLogs from './LoginLogs.svelte'
@@ -16,20 +18,6 @@
   import { passwordRequest } from './passwordRequest.js'
   import ResetPassword from './ResetPassword.svelte'
   import { hashAfterLogout, parseHash, resetTokenFromQuery } from './routing.js'
-
-  const adminSections = [
-    { id: 'users', label: '账号管理' },
-    { id: 'student-ids', label: '学号导入' },
-    { id: 'apps', label: '应用注册与准入' },
-    { id: 'codes', label: '注册码' },
-    { id: 'reviews', label: '注册审核' },
-    { id: 'login-logs', label: '登录日志' },
-    { id: 'settings', label: '标语与个人安全' },
-  ]
-  const memberSections = [
-    { id: 'apps', label: '可访问应用' },
-    { id: 'settings', label: '个人安全' },
-  ]
 
   let resetToken = $state('')
 
@@ -61,9 +49,6 @@
   let mailEnabled = $state(true)
   let oauthContext = $state(null)
   let oauthLoading = $state(false)
-
-  let availableSections = $derived(user?.admin ? adminSections : memberSections)
-  let active = $derived(availableSections.find(s => s.id === parsed.route) ?? availableSections[0])
 
   async function loadSettings() {
     try {
@@ -329,108 +314,89 @@
     {/if}
   </AuthShell>
 {:else}
-  <div class="layout">
-    <aside class="sidebar">
-      <a class="brand" href={'#' + availableSections[0].id}>
-        <span>PhotolibIdp</span>
-        <small>{slogan}</small>
-      </a>
-      <nav aria-label="认证中心导航">
-        {#each availableSections as item (item.id)}
-          <a href={'#' + item.id} aria-current={active.id === item.id ? 'page' : undefined}>{item.label}</a>
-        {/each}
-      </nav>
-    </aside>
-    <main class="workspace">
-      <header class="topbar">
-        <span><strong>PhotolibIdp</strong> <span class="muted">/ {slogan}</span></span>
-        <div class="account">
-          <span>{user.displayName} (<code>@{user.username}</code>)</span>
-          <button class="button compact" disabled={busy} onclick={() => logout()}>退出</button>
-        </div>
-      </header>
-      <section class="content" aria-labelledby="section-title">
-        <div class="page-heading">
-          <h1 id="section-title">{active.label}</h1>
-        </div>
-        {#if user.admin && active.id === 'users'}
-          <Users currentUser={user} onExpired={expire} />
-        {:else if user.admin && active.id === 'student-ids'}
-          <StudentIdImport onExpired={expire} />
-        {:else if user.admin && active.id === 'apps'}
-          <Applications onExpired={expire} />
-        {:else if user.admin && active.id === 'codes'}
-          <RegistrationCodes onExpired={expire} />
-        {:else if user.admin && active.id === 'reviews'}
-          <RegistrationReview onExpired={expire} />
-        {:else if user.admin && active.id === 'login-logs'}
-          <LoginLogs onExpired={expire} />
-        {:else if !user.admin && active.id === 'apps'}
-          <section class="panel">
-            <div class="panel-heading">
-              <div>
-                <h2>已授权访问的服务</h2>
-                <p class="muted">当前账号在统一认证中心获准访问以下应用服务。</p>
-              </div>
-            </div>
-            {#if !accessibleApps.length}
-              <p class="empty">当前暂无可访问的应用服务，请联系管理员授权。</p>
-            {/if}
-            {#each accessibleApps as app (app.id)}
-              <div class="row">
-                <div class="row-content">
-                  <div class="row-title">
-                    <strong>{app.name}</strong>
-                    <code>{app.clientId}</code>
-                  </div>
-                  {#if app.description}<p class="muted">{app.description}</p>{/if}
+  <ConsoleShell {user} {slogan} {busy} route={parsed.route} onLogout={() => logout()}>
+    {#snippet children(page)}
+      {#if user.admin && page === 'users'}
+        <Users currentUser={user} onExpired={expire} />
+      {:else if user.admin && page === 'student-ids'}
+        <StudentIdImport onExpired={expire} />
+      {:else if user.admin && page === 'apps'}
+        <Applications onExpired={expire} />
+      {:else if user.admin && page === 'codes'}
+        <RegistrationCodes onExpired={expire} />
+      {:else if user.admin && page === 'reviews'}
+        <RegistrationReview onExpired={expire} />
+      {:else if user.admin && page === 'login-logs'}
+        <LoginLogs onExpired={expire} />
+      {:else if !user.admin && page === 'apps'}
+        <section class="panel" aria-label="已授权访问的服务">
+          {#each accessibleApps as app (app.id)}
+            <div class="row service">
+              <span class="service-icon"><Icon name="apps" size={22} /></span>
+              <div class="row-content">
+                <div class="row-title">
+                  <h2>{app.name}</h2>
+                  <code class="muted">{app.clientId}</code>
                 </div>
-                {#if app.homepageUrl}
-                  <a class="button compact primary" href={app.homepageUrl} target="_blank" rel="noreferrer">打开应用 ↗</a>
-                {/if}
+                {#if app.description}<p class="muted">{app.description}</p>{/if}
               </div>
-            {/each}
-          </section>
-        {:else}
-          {#if error}<p class="notice danger" role="alert">{error}</p>{/if}
-          {#if feedback}<p class="notice success" role="status">{feedback}</p>{/if}
-          {#if user.admin}
-            <section class="panel">
-              <div class="panel-heading">
-                <div>
-                  <h2>认证中心标语设置</h2>
-                  <p class="muted">PhotolibIdp 不设图标，仅展示管理员设置的标语。</p>
-                </div>
-              </div>
-              <div class="row">
-                <form class="form-stack" style="width:min(100%, 520px)" onsubmit={saveSlogan}>
-                  <label>
-                    当前标语
-                    <input bind:value={sloganInput} required maxlength="120" placeholder="请输入认证中心标语" />
-                  </label>
-                  <div><button type="submit" class="button primary" disabled={busy}>保存标语</button></div>
-                </form>
-              </div>
-            </section>
-          {/if}
-          <section class="panel">
-            <div class="panel-heading">
-              <div>
-                <h2>修改登录密码</h2>
-                <p class="muted">新密码至少 10 位，且同时包含字母和数字。</p>
-              </div>
+              {#if app.homepageUrl}
+                <a class="button" href={app.homepageUrl} target="_blank" rel="noreferrer">打开应用 <Icon name="external" size={15} /></a>
+              {/if}
             </div>
-            <div class="row">
-              <form class="form-stack" style="width:min(100%, 420px)" onsubmit={changePassword}>
-                <PasswordInput label="当前密码" name="oldPassword" required autocomplete="current-password" />
-                <PasswordInput label="新密码" name="newPassword" required minlength="10" maxlength="72" autocomplete="new-password" />
-                <PasswordInput label="确认新密码" name="confirmPassword" required minlength="10" maxlength="72" autocomplete="new-password" />
-                <div><button type="submit" class="button primary" disabled={busy}>更新密码</button></div>
-              </form>
+          {:else}
+            <p class="empty">暂无可访问的应用，请联系管理员授权。</p>
+          {/each}
+        </section>
+      {:else}
+        {#if error}<p class="notice danger" role="alert">{error}</p>{/if}
+        {#if feedback}<p class="notice success" role="status">{feedback}</p>{/if}
+        {#if user.admin}
+          <section class="panel setting">
+            <div>
+              <h2>认证中心标语</h2>
+              <p class="muted">显示在登录页标题下方和控制台侧栏。</p>
             </div>
+            <form class="form-stack" onsubmit={saveSlogan}>
+              <label>
+                当前标语
+                <input bind:value={sloganInput} required maxlength="120" placeholder="请输入认证中心标语" />
+              </label>
+              <div><button type="submit" class="button primary" disabled={busy}>保存标语</button></div>
+            </form>
           </section>
         {/if}
-      </section>
-    </main>
-  </div>
+        <section class="panel setting">
+          <div>
+            <h2>修改登录密码</h2>
+            <p class="muted">新密码至少 10 位，且同时包含字母和数字。</p>
+          </div>
+          <form class="form-stack" onsubmit={changePassword}>
+            <PasswordInput label="当前密码" name="oldPassword" required autocomplete="current-password" />
+            <PasswordInput label="新密码" name="newPassword" required minlength="10" maxlength="72" autocomplete="new-password" />
+            <PasswordInput label="确认新密码" name="confirmPassword" required minlength="10" maxlength="72" autocomplete="new-password" />
+            <div><button type="submit" class="button primary" disabled={busy}>更新密码</button></div>
+          </form>
+        </section>
+      {/if}
+    {/snippet}
+  </ConsoleShell>
 {/if}
+
+<style>
+  .setting {
+    display: grid;
+    grid-template-columns: minmax(200px, .85fr) minmax(0, 1fr);
+    gap: 24px;
+    padding: clamp(18px, 3vw, 36px);
+  }
+  .setting .form-stack { margin: 0; max-width: 440px; }
+  .setting p, .service p { font-size: .92rem; margin-top: 5px; }
+  .service-icon { display: grid; place-items: center; border-radius: 11px; width: 44px; height: 44px; color: var(--accent); background: var(--soft); }
+  @container (max-width: 620px) {
+    .setting { grid-template-columns: minmax(0, 1fr); gap: 16px; }
+    .setting .form-stack { max-width: none; }
+    .service .row-content { flex-basis: calc(100% - 64px); }
+    .service .button { margin-left: 60px; }
+  }
+</style>
