@@ -35,9 +35,11 @@
     const heading = (46 - 14 * Math.cos(climb)) * Math.cos(sweep + .22)
     const size = .74 - .27 * x * x + .04 * Math.cos(t)
 
-    // Beat faster uphill, then let the wings open out during a glide.
-    const effort = Math.max(0, .62 + .42 * Math.cos(climb) + .22 * Math.sin(5 * t))
-    const beat = 25 * t + 1.6 * Math.sin(climb) - .9 * Math.cos(5 * t)
+    // Integrate a smooth cadence instead of changing the playback rate.
+    // Each six-second phrase goes from 1/3 to 2 beats/s and back, ending
+    // with open wings after seven full strokes.
+    const beat = 14 * t - 5 * Math.sin(2 * t)
+    const effort = .75 + .25 * Math.sin(t) ** 2
     const lift = effort * Math.sin(beat)
     const fold = 9 + effort * (21 - 39 * Math.cos(beat))
     const tipLag = 18 * lift
