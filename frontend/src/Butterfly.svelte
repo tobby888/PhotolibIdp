@@ -27,16 +27,17 @@
 
   // Each entry gives the duration of each wingbeat and the following rest in ms.
   const flights = [
-    { beats: [900, 660, 510, 440, 520, 670, 1000], rest: 1500 },
-    { beats: [750, 580, 470, 410, 440, 510, 640, 1000], rest: 1000 },
+    { beats: [900, 660, 510, 440, 520, 870, 1300], rest: 1500 },
+    { beats: [750, 580, 470, 410, 440, 510, 840, 1300], rest: 1000 },
   ]
 
-  function pose(t, stroke) {
+  function pose(t, stroke, glide) {
     // Fold a little faster than we open. The tips trail the wing on both strokes.
     const closing = stroke < .44
     const u = closing ? stroke / .44 : (1 - stroke) / .56
-    const lift = 2 * u * u * (3 - 2 * u) - 1
-    const fold = 40 + 30 * lift
+    const flex = u * u * (3 - 2 * u)
+    const lift = 2 * flex * glide - 1
+    const fold = 10 + 60 * flex
     const tipLag = (closing ? 56 : -56) * u * (1 - u)
 
     // The route is independent of how long the butterfly spends at each stop.
@@ -59,7 +60,7 @@
 
   function flightFrames() {
     let time = 0
-    const frames = [{ time, ...pose(0, 0) }]
+    const frames = [{ time, ...pose(0, 0, 1) }]
     for (const [leg, { beats, rest }] of flights.entries()) {
       for (const [i, duration] of beats.entries()) {
         // Cubic interpolation matches the speed of adjacent beats, with
@@ -70,9 +71,13 @@
         for (let j = 1; j <= samples; j++) {
           const u = j / samples
           const stroke = u * u * (3 - 2 * u) + u * (1 - u) * ((1 - u) * start - u * end)
-          const progress = (leg + (i + stroke) / beats.length) / flights.length
+          // Taper the remaining distance and bob together. Combined with the
+          // final stroke's easing, both velocity and acceleration reach zero.
+          const fraction = (i + stroke) / beats.length
+          const glide = 1 - fraction ** 5
+          const progress = (leg + 1 - (1 - fraction) * glide) / flights.length
           const angle = (progress % 1) * 2 * Math.PI
-          frames.push({ time: time + duration * u, ...pose(angle, stroke) })
+          frames.push({ time: time + duration * u, ...pose(angle, stroke, glide) })
         }
         time += duration
       }
@@ -84,22 +89,23 @@
   }
 
   onMount(() => {
+    if (!path.animate) return
     const reduced = matchMedia('(prefers-reduced-motion: reduce)')
-    let animations = []
-    function stop() {
-      for (const animation of animations) animation.cancel()
-      animations = []
-    }
-    function start() {
-      stop()
-      if (reduced.matches || !path.animate) return
+    const animations = []
+    function updateMotion() {
+      // Preserve the three-play limit across changes to the motion preference.
+      for (const animation of animations) {
+        if (reduced.matches && animation.playState === 'running') animation.pause()
+        if (!reduced.matches && animation.playState === 'paused') animation.play()
+      }
+      if (reduced.matches || animations.length) return
 
       const { frames, duration } = flightFrames()
       const offset = frames.map(frame => frame.time / duration)
       function animate(part, elements) {
         const transform = frames.map(frame => frame[part])
         for (const element of elements) {
-          animations.push(element.animate({ offset, transform }, { duration, iterations: Infinity }))
+          animations.push(element.animate({ offset, transform }, { duration, iterations: 3, fill: 'forwards' }))
         }
       }
       animate('path', [path])
@@ -107,11 +113,11 @@
       animate('wing', path.querySelectorAll('.wing'))
       animate('tip', path.querySelectorAll('.tip'))
     }
-    start()
-    reduced.addEventListener('change', start)
+    updateMotion()
+    reduced.addEventListener('change', updateMotion)
     return () => {
-      reduced.removeEventListener('change', start)
-      stop()
+      reduced.removeEventListener('change', updateMotion)
+      for (const animation of animations) animation.cancel()
     }
   })
 </script>
