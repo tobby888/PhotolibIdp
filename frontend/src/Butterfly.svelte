@@ -1,5 +1,11 @@
 <script>
+  import { onMount } from 'svelte'
   import wing from './assets/wing.txt?raw'
+
+  // Split the monospaced artwork along a column so the tips can flex in flight.
+  const rows = wing.trimEnd().split(/\r?\n/)
+  const base = rows.map(row => row.slice(0, 30)).join('\n')
+  const tip = rows.map(row => row.slice(30)).join('\n')
   const body = `°               °
    ·         ·
     ·       ·
@@ -16,37 +22,107 @@
         8
         o
         :`
+
+  let path
+
+  // Two crossings in each direction, with three climbs per circuit. The
+  // different frequencies keep the return trip off the outbound path.
+  function pose(t) {
+    const sweep = 2 * t + .3 * Math.sin(3 * t)
+    const climb = 3 * t - .5
+    const x = Math.sin(sweep)
+    const y = -.8 * Math.sin(climb) + .2 * Math.cos(5 * t)
+    const heading = (46 - 14 * Math.cos(climb)) * Math.cos(sweep + .22)
+    const size = .74 - .27 * x * x + .04 * Math.cos(t)
+
+    // Beat faster uphill, then let the wings open out during a glide.
+    const effort = Math.max(0, .62 + .42 * Math.cos(climb) + .22 * Math.sin(5 * t))
+    const beat = 25 * t + 1.6 * Math.sin(climb) - .9 * Math.cos(5 * t)
+    const lift = effort * Math.sin(beat)
+    const fold = 9 + effort * (21 - 39 * Math.cos(beat))
+    const tipLag = 18 * lift
+    const pitch = 26 - 13 * Math.cos(climb) + 5 * lift
+    const bank = 26 * x + 6 * Math.sin(5 * t)
+    return {
+      path: `translate(${22 * x}%, ${21 * y + lift}%) scale(${size})`,
+      flight: `rotateZ(${heading}deg) rotateX(${pitch}deg) rotateY(${bank}deg)`,
+      wing: `translateY(-50%) rotateY(${-fold}deg)`,
+      tip: `rotateY(${tipLag}deg)`,
+    }
+  }
+
+  onMount(() => {
+    const reduced = matchMedia('(prefers-reduced-motion: reduce)')
+    let animations = []
+    function stop() {
+      for (const animation of animations) animation.cancel()
+      animations = []
+    }
+    function start() {
+      stop()
+      if (reduced.matches || !path.animate) return
+
+      // Sample one seamless loop once. The browser interpolates transforms
+      // without a JS frame loop competing with login verification.
+      const frames = Array.from({ length: 361 }, (_, i) => pose(i * Math.PI / 180))
+      function animate(part, elements) {
+        const transform = frames.map(frame => frame[part])
+        for (const element of elements) {
+          animations.push(element.animate({ transform }, { duration: 12000, iterations: Infinity }))
+        }
+      }
+      animate('path', [path])
+      animate('flight', path.querySelectorAll('.flight'))
+      animate('wing', path.querySelectorAll('.wing'))
+      animate('tip', path.querySelectorAll('.tip'))
+    }
+    start()
+    reduced.addEventListener('change', start)
+    return () => {
+      reduced.removeEventListener('change', start)
+      stop()
+    }
+  })
 </script>
 
-<div class="butterfly">
-  <div class="flight">
-    <span class="wing left">{wing}</span>
-    <span class="wing">{wing}</span>
-    <span class="body">{body}</span>
+<div class="path" bind:this={path}>
+  <div class="butterfly">
+    <div class="flight">
+      {#each ['left', 'right'] as side}
+        <div class="wing" class:left={side === 'left'}>
+          <span>{base}</span><span class="tip">{tip}</span>
+        </div>
+      {/each}
+      <span class="body">{body}</span>
+    </div>
   </div>
 </div>
 
 <style>
-  .butterfly {
+  .path {
     position: absolute;
-    width: 105%;
-    left: 50%;
-    top: 51%;
-    transform: translate(-50%, -50%) rotate(-14deg);
+    inset: 0;
     container-type: inline-size;
     pointer-events: none;
     user-select: none;
+  }
+  .butterfly {
+    position: absolute;
+    width: 94%;
+    left: 50%;
+    top: 50%;
+    transform: translate(-50%, -50%);
+    container-type: inline-size;
+    perspective: 240cqw;
     color: #899c54;
   }
   .flight {
     position: relative;
     aspect-ratio: 5 / 3;
-    perspective: 140cqw;
-    transform: rotateX(16deg) rotateY(12deg);
+    transform: rotateZ(-14deg) rotateX(16deg) rotateY(12deg);
     transform-style: preserve-3d;
-    animation: hover 10s ease-in-out infinite;
   }
-  span {
+  .wing, .body {
     position: absolute;
     left: 50%;
     top: 50%;
@@ -55,30 +131,21 @@
     text-shadow: 0 0 .45em #98ae668c;
   }
   .wing {
+    display: flex;
+    transform-style: preserve-3d;
     transform-origin: left center;
     transform: translateY(-50%) rotateY(-14deg);
-    opacity: .72;
-    animation: flutter 5s ease-in-out infinite;
   }
+  .wing span { opacity: .72; }
+  .tip { transform-origin: left center; }
   .left { scale: -1 1; }
   .body {
     transform: translate(-50%, -50%);
     font-weight: bold;
     color: #77894d;
   }
-  @keyframes hover {
-    50% { transform: translate(3%, -4%) rotateX(26deg) rotateY(-9deg) rotateZ(9deg); }
-  }
-  @keyframes flutter {
-    0%, 100% { transform: translateY(-50%) rotateY(-14deg); }
-    24% { transform: translateY(-50%) rotateY(-63deg); }
-    41%, 69% { transform: translateY(-50%) rotateY(-5deg); }
-    54% { transform: translateY(-50%) rotateY(-31deg); }
-  }
   @media (max-width: 760px) {
-    .butterfly { width: clamp(165px, 29svh, 258px); }
-  }
-  @media (prefers-reduced-motion: reduce) {
-    .flight, .wing { animation: none; }
+    .path { inset: 32% -9%; }
+    .butterfly { width: min(52%, clamp(108px, 19svh, 170px)); }
   }
 </style>
