@@ -1,5 +1,6 @@
 <script>
   import AltchaVerification from './AltchaVerification.svelte'
+  import PendingButton from './PendingButton.svelte'
   import { passwordRequest } from './passwordRequest.js'
 
   let { mailEnabled = true } = $props()
@@ -46,7 +47,7 @@
     <label>账号或邮箱 <input name="identifier" required maxlength="255" autocomplete="username" placeholder="请输入登录账号或邮箱" /></label>
     <AltchaVerification purpose="reset-request" bind:this={verification} bind:verified />
     <div class="login-actions">
-      <button type="submit" class="button primary" disabled={busy || !verified}>{busy ? '提交中…' : '发送重置链接'}</button>
+      <PendingButton type="submit" class="button primary" pending={busy} disabled={!verified}>发送重置链接</PendingButton>
       <a class="button" href="#login">返回登录</a>
     </div>
   </form>

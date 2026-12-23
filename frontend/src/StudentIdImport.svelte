@@ -1,6 +1,8 @@
 <script>
   import { onMount } from 'svelte'
   import Icon from './Icon.svelte'
+  import LoadingMark from './LoadingMark.svelte'
+  import PendingButton from './PendingButton.svelte'
   import { api } from './api.js'
   import {
     applyEdits, assignmentsFrom, buildImportRows, columnOptions, defaultSelection, statusOf, suggestedColumn, summarize,
@@ -20,7 +22,9 @@
   let dirty = $state(false)
   let users = $state([])
   let filter = $state('ALL')
-  let busy = $state(false)
+  let loadingUsers = $state(true)
+  let operation = $state('')
+  const busy = $derived(!!operation)
   let error = $state('')
   let feedback = $state('')
   let problems = $state([])
@@ -37,6 +41,8 @@
     } catch (err) {
       if (err.status === 401) onExpired()
       else error = err.message
+    } finally {
+      loadingUsers = false
     }
   })
 
@@ -59,7 +65,7 @@
 
   async function parse(chosenSheet = '') {
     if (!file || busy) return
-    busy = true
+    operation = 'parse'
     error = ''
     reset()
     try {
@@ -76,7 +82,7 @@
       parsed = null
       fail(err)
     } finally {
-      busy = false
+      operation = ''
     }
   }
 
@@ -90,7 +96,7 @@
 
   async function runPreview({ keepSelection = false } = {}) {
     if (busy) return
-    busy = true
+    operation = keepSelection ? 'recheck' : 'preview'
     error = ''
     problems = []
     try {
@@ -114,7 +120,7 @@
     } catch (err) {
       fail(err)
     } finally {
-      busy = false
+      operation = ''
     }
   }
 
@@ -136,19 +142,19 @@
   async function commit() {
     if (busy || dirty || !assignments.length) return
     if (!confirm(`确定把 ${assignments.length} 个账号的学号写入统一认证中心吗？`)) return
-    busy = true
+    operation = 'commit'
     error = ''
     problems = []
     try {
       const result = await api('/api/v1/student-id-imports/commit', { method: 'POST', body: { assignments } })
       feedback = `已更新 ${result.updated} 个账号的学号${result.unchanged ? `，${result.unchanged} 个账号原本就是该学号` : ''}`
       users = await api('/api/v1/users')
-      busy = false
+      operation = ''
       await runPreview({ keepSelection: true })
     } catch (err) {
       fail(err)
     } finally {
-      busy = false
+      operation = ''
     }
   }
 
@@ -171,17 +177,22 @@
 {/if}
 {#if feedback}<p class="notice success" role="status">{feedback}</p>{/if}
 
-<section class="panel" aria-busy={busy}>
+<section class="panel" aria-busy={loadingUsers || operation === 'parse'}>
   <div class="panel-heading">
     <div>
       <h2><span>1</span>选择 Excel 名单</h2>
       <p class="muted">第一行非空内容将用作表头，请确保名单中有姓名和学号两列。</p>
     </div>
+    {#if loadingUsers && !busy}<LoadingMark compact>正在读取账号列表…</LoadingMark>{/if}
   </div>
   <div class="row">
     <div class="form-stack import-grid">
       <label class="upload">
-        <Icon name="upload" size={25} />
+        {#if operation === 'parse'}
+          <LoadingMark compact>正在读取名单…</LoadingMark>
+        {:else}
+          <Icon name="upload" size={25} />
+        {/if}
         <strong>{file ? file.name : '点击选择文件，或拖放文件到这里'}</strong>
         <span class="muted">支持 .xlsx 和 .xls，文件不超过 10 MB</span>
         <input type="file" aria-label="选择 Excel 文件" accept=".xlsx,.xls,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/vnd.ms-excel"
@@ -234,7 +245,8 @@
         {#if nameColumn !== '' && Number(nameColumn) === Number(studentIdColumn)}
           <span class="status failed">姓名列和学号列不能是同一列</span>
         {/if}
-        <button class="button primary" disabled={busy || !mappingReady} onclick={() => runPreview()}>匹配账号并预览</button>
+        <PendingButton class="button primary" pending={operation === 'preview'}
+          disabled={busy || !mappingReady} onclick={() => runPreview()}>匹配账号并预览</PendingButton>
       </div>
     </div>
   </section>
@@ -258,10 +270,11 @@
         </select>
         <button class="button" disabled={busy} onclick={() => toggleAll(true)}>全选待导入</button>
         <button class="button" disabled={busy} onclick={() => toggleAll(false)}>全不选</button>
-        <button class={'button' + (dirty ? ' primary' : '')} disabled={busy || !dirty} onclick={() => runPreview({ keepSelection: true })}>重新校验</button>
-        <button class="button primary" disabled={busy || dirty || !assignments.length} onclick={commit}>
+        <PendingButton class={'button' + (dirty ? ' primary' : '')} pending={operation === 'recheck'}
+          disabled={busy || !dirty} onclick={() => runPreview({ keepSelection: true })}>重新校验</PendingButton>
+        <PendingButton class="button primary" pending={operation === 'commit'} disabled={busy || dirty || !assignments.length} onclick={commit}>
           确认导入 {assignments.length} 条
-        </button>
+        </PendingButton>
       </div>
     </div>
     <div class="table-scroll">

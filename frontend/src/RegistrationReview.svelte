@@ -1,6 +1,8 @@
 <script>
   import { onMount, tick } from 'svelte'
   import { api, date } from './api.js'
+  import LoadingMark from './LoadingMark.svelte'
+  import PendingButton from './PendingButton.svelte'
   import SearchField from './SearchField.svelte'
 
   let { onExpired } = $props()
@@ -11,6 +13,7 @@
   let error = $state('')
   let feedback = $state('')
   let busy = $state(false)
+  let approving = $state(null)
   let rejectDialog
   let rejecting = $state(null)
   let rejectError = $state('')
@@ -53,6 +56,7 @@
   async function review(item, action, reason) {
     if (busy) return
     busy = true
+    if (action === 'approve') approving = item.id
     error = ''
     feedback = ''
     rejectError = ''
@@ -75,6 +79,7 @@
       else if (action === 'reject') rejectError = err.message
       else error = err.message
     } finally {
+      approving = null
       busy = false
     }
   }
@@ -84,7 +89,8 @@
 {#if feedback}<p class="notice success" role="status">{feedback}</p>{/if}
 
 <div class="section-toolbar">
-  <SearchField bind:value={keyword} placeholder="搜索姓名、账号或邮箱" onSearch={reload} loading={loading || busy} />
+  <SearchField bind:value={keyword} placeholder="搜索姓名、账号或邮箱" onSearch={reload}
+    loading={loading || busy} searching={loading && !!items.length} />
   <select class="toolbar-input" aria-label="审核状态" bind:value={statusFilter} onchange={reload} disabled={busy || loading}>
     {#each Object.entries(statusLabels) as [value, label] (value)}
       <option {value}>{label}</option>
@@ -95,7 +101,7 @@
 
 <section class="panel" aria-busy={loading}>
   {#if loading && !items.length}
-    <p class="empty" role="status">正在读取注册申请…</p>
+    <p class="empty"><LoadingMark>正在读取注册申请…</LoadingMark></p>
   {:else if items.length}
     <table class="data-table" aria-label="注册申请列表">
       <thead>
@@ -134,7 +140,8 @@
               {#if item.status === 'PENDING'}
                 <div class="login-actions">
                   <button class="button compact destructive" disabled={busy || loading} onclick={() => openReject(item)}>驳回</button>
-                  <button class="button compact primary" disabled={busy || loading} onclick={() => review(item, 'approve')}>通过并建号</button>
+                  <PendingButton class="button compact primary" disabled={busy || loading}
+                    pending={approving === item.id && !loading} onclick={() => review(item, 'approve')}>通过并建号</PendingButton>
                 </div>
               {:else if item.reviewedAt}
                 {item.reviewerName || '管理员'}
@@ -168,7 +175,7 @@
       </div>
       <div class="dialog-actions">
         <button type="button" class="button" disabled={busy} onclick={() => rejectDialog.close()}>取消</button>
-        <button type="submit" class="button destructive" disabled={busy}>确认驳回</button>
+        <PendingButton type="submit" class="button destructive" pending={busy}>确认驳回</PendingButton>
       </div>
     </form>
   {/if}

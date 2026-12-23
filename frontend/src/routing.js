@@ -10,6 +10,14 @@ export function parseHash(hash = '', search = '') {
   }
 }
 
+// Several hashes resolve to the same screen, especially before sign-in.
+export function authPage(route, user) {
+  if (route === 'reset-password') return route
+  if (!user) return route === 'register' || route === 'forgot-password' ? route : 'login'
+  if (user.mustChangePassword) return 'initial-password'
+  return route === 'authorize' ? route : null
+}
+
 export function hashAfterLogout(parsed, { preserveAuthorize = false } = {}) {
   if (preserveAuthorize && parsed?.route === 'authorize') {
     return null

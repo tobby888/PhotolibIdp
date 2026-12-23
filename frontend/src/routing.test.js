@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { hashAfterLogout, parseHash, resetTokenFromQuery } from './routing.js'
+import { authPage, hashAfterLogout, parseHash, resetTokenFromQuery } from './routing.js'
 
 test('parseHash preserves full OAuth authorize query string', () => {
   const hash = '#authorize?client_id=photolib&redirect_uri=https%3A%2F%2Fphotolib.example.com%2Fauth%2Fcallback%3Fnext%3D%2F&state=abc&code_challenge=xyz'
@@ -23,6 +23,27 @@ test('parseHash falls back to location.search and default users route', () => {
     route: 'users',
     query: 'client_id=photolib',
   })
+})
+
+test('signed-out routes that show the same login form share a transition', () => {
+  for (const route of ['login', 'users', 'settings', 'authorize']) {
+    assert.equal(authPage(route, null), 'login')
+  }
+  for (const route of ['register', 'forgot-password', 'reset-password']) {
+    assert.equal(authPage(route, null), route)
+  }
+})
+
+test('the displayed page follows session changes even when the hash stays the same', () => {
+  const temporary = { mustChangePassword: true }
+  const member = { mustChangePassword: false }
+  assert.equal(authPage('authorize', temporary), 'initial-password')
+  assert.equal(authPage('authorize', member), 'authorize')
+  assert.equal(authPage('reset-password', temporary), 'reset-password')
+  assert.equal(authPage('reset-password', member), 'reset-password')
+  for (const route of ['login', 'register', 'forgot-password', 'users', 'apps']) {
+    assert.equal(authPage(route, member), null)
+  }
 })
 
 test('hashAfterLogout preserves authorize hash when switching account', () => {

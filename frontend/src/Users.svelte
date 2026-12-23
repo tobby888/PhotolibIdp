@@ -1,6 +1,8 @@
 <script>
   import { onMount, tick } from 'svelte'
   import Icon from './Icon.svelte'
+  import LoadingMark from './LoadingMark.svelte'
+  import PendingButton from './PendingButton.svelte'
   import SearchField from './SearchField.svelte'
   import AltchaVerification from './AltchaVerification.svelte'
   import { api, date } from './api.js'
@@ -14,6 +16,7 @@
   let feedback = $state('')
   let createdPassword = $state(null)
   let busy = $state(false)
+  let toggling = $state(null)
 
   const pageSize = 10
   let page = $state(1)
@@ -123,6 +126,7 @@
   async function toggleEnabled(user) {
     if (busy) return
     busy = true
+    toggling = user.id
     error = ''
     try {
       const action = user.enabled ? 'disable' : 'enable'
@@ -133,6 +137,7 @@
       if (err.status === 401) onExpired()
       else error = err.message
     } finally {
+      toggling = null
       busy = false
     }
   }
@@ -209,7 +214,8 @@
 </dialog>
 
 <div class="section-toolbar user-filters" bind:this={directory}>
-  <SearchField bind:value={keyword} placeholder="搜索姓名、账号、邮箱或学号" onSearch={search} loading={loading || busy} />
+  <SearchField bind:value={keyword} placeholder="搜索姓名、账号、邮箱或学号" onSearch={search}
+    loading={loading || busy} searching={loading && !!users.length} />
   <select class="toolbar-input" aria-label="按角色筛选" bind:value={role} onchange={() => page = 1}>
     <option value="">全部角色</option>
     <option value="admin">管理员</option>
@@ -228,7 +234,7 @@
 
 <section class="panel" aria-busy={loading}>
   {#if loading && !users.length}
-    <p class="empty" role="status">正在读取账号列表…</p>
+    <p class="empty"><LoadingMark>正在读取账号列表…</LoadingMark></p>
   {:else if visible.length}
     <table class="data-table" aria-label="成员账号目录">
       <thead>
@@ -265,7 +271,13 @@
               <button class="icon-button" title="编辑账号" aria-label={'编辑账号 ' + item.username}
                 disabled={busy} onclick={() => openEditor(item)}><Icon name="edit" size={16} /></button>
               <button class="icon-button" title="更多操作" aria-label={'更多操作 ' + item.username}
-                disabled={busy || loading} popovertarget={menu}><Icon name="more" size={19} /></button>
+                disabled={busy || loading} popovertarget={menu}>
+                {#if toggling === item.id && !loading}
+                  <LoadingMark compact label="正在更新账号状态…" />
+                {:else}
+                  <Icon name="more" size={19} />
+                {/if}
+              </button>
               <div class="actions-list" id={menu} popover="auto">
                 <button popovertarget={menu} popovertargetaction="hide" onclick={() => openReset(item)}>
                   <Icon name="key" size={16} />重置密码
@@ -310,7 +322,7 @@
       <AltchaVerification purpose="admin-reset" bind:this={verification} bind:verified />
       <div class="dialog-actions">
         <button type="button" class="button" disabled={busy} onclick={() => resetDialog.close()}>取消</button>
-        <button type="submit" class="button primary" disabled={busy || !verified}>确认重置</button>
+        <PendingButton type="submit" class="button primary" pending={busy} disabled={!verified}>确认重置</PendingButton>
       </div>
     </form>
   {/if}
@@ -343,7 +355,7 @@
       {#if formError}<p class="notice danger" role="alert">{formError}</p>{/if}
       <div class="dialog-actions">
         <button type="button" class="button" disabled={busy} onclick={() => editor.close()}>取消</button>
-        <button type="submit" class="button primary" disabled={busy}>{editing.id ? '保存' : '创建账号'}</button>
+        <PendingButton type="submit" class="button primary" pending={busy}>{editing.id ? '保存' : '创建账号'}</PendingButton>
       </div>
     </form>
   {/if}
@@ -357,7 +369,7 @@
     {#if formError}<p class="notice danger" role="alert">{formError}</p>{/if}
     <div class="dialog-actions">
       <button class="button" disabled={busy} onclick={() => deleteDialog.close()}>取消</button>
-      <button class="button destructive" disabled={busy} onclick={removeUser}>确认删除</button>
+      <PendingButton class="button destructive" pending={busy} onclick={removeUser}>确认删除</PendingButton>
     </div>
   {/if}
 </dialog>

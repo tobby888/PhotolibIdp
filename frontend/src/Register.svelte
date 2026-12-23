@@ -1,6 +1,7 @@
 <script>
   import { onDestroy } from 'svelte'
   import PasswordInput from './PasswordInput.svelte'
+  import PendingButton from './PendingButton.svelte'
   import { api } from './api.js'
   import { passwordRequest } from './passwordRequest.js'
 
@@ -140,9 +141,9 @@
         {#if verified}
           <span class="status succeeded verified-badge">✓ 已验证</span>
         {:else}
-          <button type="button" class="button" disabled={sending || cooldown > 0} onclick={sendCode}>
-            {sending ? '发送中…' : cooldown > 0 ? `${cooldown} 秒后重发` : codeSent ? '重新发送' : '发送验证码'}
-          </button>
+          <PendingButton type="button" class="button" pending={sending} disabled={cooldown > 0} onclick={sendCode}>
+            {cooldown > 0 ? `${cooldown} 秒后重发` : codeSent ? '重新发送' : '发送验证码'}
+          </PendingButton>
         {/if}
       </div>
     </div>
@@ -151,9 +152,9 @@
         <label for="register-email-code">邮箱验证码</label>
         <div class="inline-field">
           <input id="register-email-code" bind:value={emailCode} inputmode="numeric" maxlength="6" placeholder="6 位数字验证码" autocomplete="one-time-code" />
-          <button type="button" class="button" disabled={verifying || emailCode.trim().length < 6} onclick={verifyCode}>
-            {verifying ? '验证中…' : '验证'}
-          </button>
+          <PendingButton type="button" class="button" pending={verifying} disabled={emailCode.trim().length < 6} onclick={verifyCode}>
+            验证
+          </PendingButton>
         </div>
       </div>
     {/if}
@@ -166,7 +167,7 @@
     <PasswordInput label="确认密码" name="confirmPassword" required minlength="10" maxlength="72" placeholder="再次输入密码" autocomplete="new-password" />
     {#if !verified}<p class="form-hint">完成邮箱验证后才能提交注册申请。</p>{/if}
     <div class="login-actions">
-      <button type="submit" class="button primary" disabled={busy || !verified}>提交注册申请</button>
+      <PendingButton type="submit" class="button primary" pending={busy} disabled={!verified}>提交注册申请</PendingButton>
       <a class="button" href="#login">已有账号，返回登录</a>
     </div>
   </form>

@@ -1,7 +1,7 @@
 :root {
   font-family: "Aptos", "PingFang SC", "Microsoft YaHei", system-ui, sans-serif;
   color: #181e2b;
-  background: #f5f6fa;
+  background: #faf9f5;
   font-size: 15px;
   line-height: 1.55;
   font-synthesis: none;
@@ -12,6 +12,10 @@
 }
 * { box-sizing: border-box; }
 body { margin: 0; min-width: 290px; }
+.page-content[inert] { opacity: 0; visibility: hidden; }
+@media (prefers-reduced-motion: no-preference) {
+  .page-content:not([inert]) { transition: opacity 160ms ease-out; }
+}
 a { color: var(--accent); text-underline-offset: .2em; }
 a:hover { text-decoration-thickness: 2px; }
 a:focus-visible, button:focus-visible, summary:focus-visible { outline: 2px solid #3182ce; outline-offset: 3px; }

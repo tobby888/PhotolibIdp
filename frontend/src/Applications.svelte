@@ -2,6 +2,8 @@
   import { onMount, tick } from 'svelte'
   import ApplicationEditor from './ApplicationEditor.svelte'
   import Icon from './Icon.svelte'
+  import LoadingMark from './LoadingMark.svelte'
+  import PendingButton from './PendingButton.svelte'
   import { api, date } from './api.js'
   import { describeClaims } from './claims.js'
 
@@ -88,7 +90,14 @@
 {#if feedback}<p class="notice success" role="status">{feedback}</p>{/if}
 
 <div class="section-toolbar">
-  <h2 id="app-list-title">已注册应用{#if !loading && !error}<span class="muted">{apps.length}</span>{/if}</h2>
+  <h2 id="app-list-title">
+    已注册应用
+    {#if loading && apps.length}
+      <LoadingMark compact label="正在刷新应用列表…" />
+    {:else if !loading && !error}
+      <span class="muted">{apps.length}</span>
+    {/if}
+  </h2>
   <button class="button primary" disabled={busy || loading} onclick={() => editor.open()}>
     <Icon name="plus" size={16} />注册新应用
   </button>
@@ -96,7 +105,7 @@
 
 <section class="panel" aria-labelledby="app-list-title" aria-busy={loading}>
   {#if loading && !apps.length}
-    <p class="empty" role="status">正在读取应用列表…</p>
+    <p class="empty"><LoadingMark>正在读取应用列表…</LoadingMark></p>
   {:else if !apps.length}
     {#if error}
       <div class="empty"><button class="button compact" onclick={reload}>重新加载</button></div>
@@ -169,9 +178,9 @@
     {#if actionError}<p class="notice danger" role="alert">{actionError}</p>{/if}
     <div class="dialog-actions">
       <button class="button" disabled={busy} onclick={() => confirmDialog.close()}>取消</button>
-      <button class="button destructive" disabled={busy} onclick={performAction}>
+      <PendingButton class="button destructive" pending={busy} onclick={performAction}>
         {action === 'rotate' ? '确认重置' : '确认删除'}
-      </button>
+      </PendingButton>
     </div>
   {/if}
 </dialog>
