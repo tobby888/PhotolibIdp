@@ -21,7 +21,6 @@
     --accent: #53663a;
     position: relative;
     isolation: isolate;
-    overflow: clip;
     display: grid;
     grid-template-columns: minmax(0, 1fr);
     place-items: center;
@@ -52,6 +51,7 @@
   .illustration {
     position: relative;
     isolation: isolate;
+    overflow: hidden;
     border-radius: 16px;
     background: #f4f5e9;
   }
@@ -60,7 +60,6 @@
     position: absolute;
     inset: 0;
     z-index: -1;
-    border-radius: inherit;
     background: url('./assets/autumn.webp') center / cover;
     filter: grayscale(1);
     mix-blend-mode: multiply;
