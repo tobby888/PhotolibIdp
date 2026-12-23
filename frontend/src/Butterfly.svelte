@@ -48,11 +48,17 @@
     const heading = (46 - 14 * Math.cos(climb)) * Math.cos(sweep + .22)
     const size = .74 - .27 * x * x + .04 * Math.cos(t)
 
+    // Fly toward the viewer on the leftward passes. Keep the body closer
+    // to the centre as it approaches so only the wingtips cross the frame.
+    const approach = Math.max(0, -Math.cos(2 * t - .84)) ** 2
     const pitch = 26 - 13 * Math.cos(climb) + 5 * lift
     const bank = 26 * x + 6 * Math.sin(5 * t)
     return {
-      path: `translate(${22 * x}%, ${21 * y + lift}%) scale(${size})`,
-      flight: `rotateZ(${heading}deg) rotateX(${pitch}deg) rotateY(${bank}deg)`,
+      path: `translate(${(22 - 3 * approach) * x}%, ${(21 - 7 * approach) * y + lift}%) scale(${size})`,
+      filter: approach
+        ? `brightness(${1 - .15 * approach}) drop-shadow(0 ${20 * approach}px 9px rgb(46 53 29 / ${.4 * approach}))`
+        : 'none',
+      flight: `perspective(180cqw) translateZ(${50 * approach}cqw) rotateZ(${heading}deg) rotateX(${pitch}deg) rotateY(${bank}deg)`,
       wing: `translateY(-50%) rotateY(${-fold}deg)`,
       tip: `rotateY(${tipLag}deg)`,
     }
@@ -102,13 +108,13 @@
 
       const { frames, duration } = flightFrames()
       const offset = frames.map(frame => frame.time / duration)
-      function animate(part, elements) {
+      function animate(part, elements, effects = {}) {
         const transform = frames.map(frame => frame[part])
         for (const element of elements) {
-          animations.push(element.animate({ offset, transform }, { duration, iterations: 3, fill: 'forwards' }))
+          animations.push(element.animate({ offset, transform, ...effects }, { duration, iterations: 3, fill: 'forwards' }))
         }
       }
-      animate('path', [path])
+      animate('path', [path], { filter: frames.map(frame => frame.filter) })
       animate('flight', path.querySelectorAll('.flight'))
       animate('wing', path.querySelectorAll('.wing'))
       animate('tip', path.querySelectorAll('.tip'))
@@ -150,13 +156,12 @@
     top: 50%;
     transform: translate(-50%, -50%);
     container-type: inline-size;
-    perspective: 240cqw;
     color: #899c54;
   }
   .flight {
     position: relative;
     aspect-ratio: 5 / 3;
-    transform: rotateZ(-14deg) rotateX(16deg) rotateY(12deg);
+    transform: scale(.9) perspective(180cqw) rotateZ(-14deg) rotateX(16deg) rotateY(12deg);
     transform-style: preserve-3d;
   }
   .wing, .body {
